@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCRExtract: Turn scans, photos and PDFs into text and fields in Google Sheets</title>
+<meta name="description" content="Extract text from images and PDFs with Google Drive&#39;s OCR into Google Sheets, with invoice, receipt and business card fields and tables.">
+<link rel="icon" href="assets/icon-128.png">
+<style>:root{--accent:hsl(218 65% 42%);--bg:#ffffff;--fg:#1d2330;--muted:#5b6475;--card:#f5f7fa;--line:#e3e7ee;--code:#eef1f6}
+@media (prefers-color-scheme:dark){:root{--bg:#11141a;--fg:#e8ebf1;--muted:#a3abba;--card:#1a1f28;--line:#2a313d;--code:#232a35}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif}
+a{color:var(--accent)}@media (prefers-color-scheme:dark){a{color:color-mix(in srgb,var(--accent) 55%,#fff)}}
+.wrap{max-width:960px;margin:0 auto;padding:0 20px}
+header.top{border-bottom:1px solid var(--line)}header.top .wrap{display:flex;align-items:center;gap:12px;height:60px}
+header.top a.home{display:flex;align-items:center;gap:10px;color:var(--fg);text-decoration:none;font-weight:600}
+header.top nav{margin-left:auto;display:flex;gap:18px;font-size:15px}header.top nav a{color:var(--muted);text-decoration:none}
+.hero{display:grid;grid-template-columns:1fr;gap:28px;padding:48px 0 24px}
+@media(min-width:820px){.hero{grid-template-columns:1.05fr .95fr;align-items:center}}
+.hero h1{font-size:clamp(30px,5vw,44px);line-height:1.15;margin:12px 0}.hero p.lead{font-size:19px;color:var(--muted);margin:0 0 22px}
+.btns{display:flex;flex-wrap:wrap;gap:10px}.btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:10px;font-weight:600;text-decoration:none;border:1px solid var(--line);color:var(--fg);background:var(--card)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn[aria-disabled=true]{opacity:.7;cursor:default}
+.shot{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}.shot img{display:block;width:100%;height:auto}
+section{padding:28px 0;border-top:1px solid var(--line)}section h2{font-size:24px;margin:0 0 14px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+ol.steps{padding-left:22px}ol.steps li{margin:6px 0}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+code{background:var(--code);padding:2px 6px;border-radius:6px;font-size:.85em;overflow-wrap:anywhere}
+footer{border-top:1px solid var(--line);color:var(--muted);font-size:14px;padding:26px 0 40px}
+.legal h1{font-size:34px;margin:36px 0 6px}.legal h2{font-size:21px;margin-top:30px}.legal p.meta{color:var(--muted)}
+.cat{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));padding:8px 0 40px}
+.cat a.item{display:flex;gap:14px;align-items:flex-start;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);text-decoration:none}
+.cat a.item:hover{border-color:var(--accent)}.cat .item p{margin:4px 0 0;color:var(--muted);font-size:14px;line-height:1.45}
+.chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--code);color:var(--muted)}</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="home" href="./"><img src="assets/icon-128.png" width="32" height="32" alt="">OCRExtract</a>
+<nav><a href="./#features">Features</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/Primus-Izzy/OCRExtract">GitHub</a></nav>
+</div></header>
+<main class="wrap">
+<div class="hero">
+  <div>
+    <img src="assets/icon-128.png" width="72" height="72" alt="">
+    <h1>OCRExtract</h1>
+    <p class="lead">Turn scans, photos and PDFs into text and fields in Google Sheets</p>
+    <div class="btns"><span class="btn primary" aria-disabled="true">Google Workspace Marketplace: coming soon</span><a class="btn" href="https://github.com/Primus-Izzy/OCRExtract">View source on GitHub</a></div>
+  </div>
+  <div class="shot"><img src="assets/screenshot-1.png" width="1280" height="800" alt="OCRExtract sidebar in a spreadsheet"></div>
+</div>
+<section><p>OCRExtract reads the text in your scans, photos and PDFs and puts it in Google Sheets. Choose a JPEG, PNG, GIF or PDF from your computer, or pick a file that is already in your Google Drive, and Google Drive&#39;s built-in OCR recognizes the text. Save it to a results sheet with the file name, the number of characters and the date.</p><p>Process several files at once, or a whole Drive folder: the results are written to the sheet, a run stops cleanly before Google&#39;s time limit and says how many files were left, and files of the wrong type or over 10 MB are skipped and listed.</p><p>For invoices, receipts and business cards, OCRExtract looks for the usual labels and saves one row per document with columns such as invoice number, dates, total, tax, merchant, name, email, phone and website. Tables in a scan become a new sheet with numbers as numbers. The detection is a best effort, so the values and the full text are always shown for checking.</p><p>Pick a language hint for better recognition, clean up spacing without changing words or numbers, and keep the converted Google Doc when you want the full text of a long document.</p><p>Reading files that are already in Drive needs Google&#39;s full Drive permission, which OCRExtract uses only for the files and folders you name or pick and for its own temporary conversion document. Nothing is sent to any service outside Google.</p></section>
+<section id="features"><h2>Features</h2><div class="grid"><div class="card">Text from JPEG, PNG, GIF and PDF files with Google Drive&#39;s OCR</div><div class="card">Files from your computer or from your Google Drive (link, ID, or pick from a list)</div><div class="card">Single file, bulk processing and whole Drive folders, with a clean stop before the time limit</div><div class="card">Invoice, receipt and business card fields saved to their own sheets</div><div class="card">Tables recognized in scans saved to a new sheet</div><div class="card">OCR language hint and safe text clean-up</div><div class="card">Optionally keep the converted Google Doc for long documents</div><div class="card">Text that looks like a formula is stored as text</div><div class="card">History of recent operations (no email addresses) and per-spreadsheet settings</div></div></section>
+<section id="how"><h2>How to use</h2><ol class="steps"><li>Open Extensions &gt; OCRExtract &gt; Extract from Single File, choose an image or PDF from your computer or from your Drive, and click Extract Text.</li><li>Click Save to Sheet to add the text to the OCR_Results sheet.</li><li>For many files, open Bulk OCR Processing, select the files (or Drive links) and the document type, and click Process All Files; for a folder, open Process Drive Folder.</li><li>For invoices, receipts, business cards or tables, open Structured Data, pick the type and a file, check the fields and save them.</li><li>Set the language, clean-up, results sheet and other defaults in Settings.</li></ol></section>
+<section id="install"><h2>Install</h2>
+<p>OCRExtract is being reviewed for the Google Workspace Marketplace. Until then you can install it from source: the <a href="https://github.com/Primus-Izzy/OCRExtract#install">README</a> explains how, with or without developer tools.</p></section>
+<section id="permissions"><h2>Permissions</h2>
+<table><thead><tr><th>Google shows</th><th>Why OCRExtract needs it</th></tr></thead><tbody>
+<tr><td>View and manage the spreadsheet you use the add-on in<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>spreadsheets.<wbr>currentonly</code></td><td>Writes the extracted text, fields and tables to sheets in the spreadsheet where the add-on is used. Only that spreadsheet.</td></tr>
+<tr><td>Display and run third-party web content in prompts and sidebars inside Google applications<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>script.<wbr>container.<wbr>ui</code></td><td>Shows the OCRExtract menu, the sidebar and the Help dialog inside Google Sheets.</td></tr>
+<tr><td>See, edit, create, and delete all of your Google Drive files<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>drive</code></td><td>Restricted scope. Opens the Drive files and folders the user names or picks (by link, ID or from the lists the add-on shows), lists the user&#39;s images, PDFs and folders for those pickers, creates the temporary Google Doc that Drive&#39;s OCR makes from a file and moves it to the trash afterwards (or keeps it when the user asks). Needed because the add-on reads files that are already in the user&#39;s Drive; files uploaded from the computer do not need it.</td></tr>
+<tr><td>See, edit, create, and delete your Google Docs documents<br><code>https:/<wbr>/<wbr>www.<wbr>googleapis.<wbr>com/<wbr>auth/<wbr>documents</code></td><td>Reads the recognized text from the Google Doc that Google Drive&#39;s OCR creates from the file.</td></tr>
+</tbody></table>
+<p>Read the <a href="privacy.html">privacy policy</a> for what happens to your data.</p></section>
+<section id="support"><h2>Support</h2><p>Questions, bugs and feature requests: <a href="https://github.com/Primus-Izzy/OCRExtract/issues">open an issue on GitHub</a>. Contributions are welcome.</p></section>
+</main>
+<footer><div class="wrap">
+OCRExtract is open source under the MIT License. Not affiliated with or endorsed by Google. Google Sheets and Google Workspace are trademarks of Google LLC.
+<br><a href="https://primus-izzy.github.io/">All add-ons</a> · <a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms of service</a> · <a href="https://github.com/Primus-Izzy/OCRExtract/issues">Support</a>
+</div></footer>
+</body>
+</html>

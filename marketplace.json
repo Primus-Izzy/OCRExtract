@@ -1,0 +1,101 @@
+{
+  "name": "OCRExtract",
+  "tagline": "Turn scans, photos and PDFs into text and fields in Google Sheets",
+  "shortDescription": "Extract text from images and PDFs with Google Drive's OCR into Google Sheets, with invoice, receipt and business card fields and tables.",
+  "description": "OCRExtract reads the text in your scans, photos and PDFs and puts it in Google Sheets. Choose a JPEG, PNG, GIF or PDF from your computer, or pick a file that is already in your Google Drive, and Google Drive's built-in OCR recognizes the text. Save it to a results sheet with the file name, the number of characters and the date.\n\nProcess several files at once, or a whole Drive folder: the results are written to the sheet, a run stops cleanly before Google's time limit and says how many files were left, and files of the wrong type or over 10 MB are skipped and listed.\n\nFor invoices, receipts and business cards, OCRExtract looks for the usual labels and saves one row per document with columns such as invoice number, dates, total, tax, merchant, name, email, phone and website. Tables in a scan become a new sheet with numbers as numbers. The detection is a best effort, so the values and the full text are always shown for checking.\n\nPick a language hint for better recognition, clean up spacing without changing words or numbers, and keep the converted Google Doc when you want the full text of a long document.\n\nReading files that are already in Drive needs Google's full Drive permission, which OCRExtract uses only for the files and folders you name or pick and for its own temporary conversion document. Nothing is sent to any service outside Google.",
+  "category": "Utilities",
+  "features": [
+    "Text from JPEG, PNG, GIF and PDF files with Google Drive's OCR",
+    "Files from your computer or from your Google Drive (link, ID, or pick from a list)",
+    "Single file, bulk processing and whole Drive folders, with a clean stop before the time limit",
+    "Invoice, receipt and business card fields saved to their own sheets",
+    "Tables recognized in scans saved to a new sheet",
+    "OCR language hint and safe text clean-up",
+    "Optionally keep the converted Google Doc for long documents",
+    "Text that looks like a formula is stored as text",
+    "History of recent operations (no email addresses) and per-spreadsheet settings"
+  ],
+  "howToUse": [
+    "Open Extensions > OCRExtract > Extract from Single File, choose an image or PDF from your computer or from your Drive, and click Extract Text.",
+    "Click Save to Sheet to add the text to the OCR_Results sheet.",
+    "For many files, open Bulk OCR Processing, select the files (or Drive links) and the document type, and click Process All Files; for a folder, open Process Drive Folder.",
+    "For invoices, receipts, business cards or tables, open Structured Data, pick the type and a file, check the fields and save them.",
+    "Set the language, clean-up, results sheet and other defaults in Settings."
+  ],
+  "scopes": [
+    {
+      "scope": "https://www.googleapis.com/auth/spreadsheets.currentonly",
+      "why": "Writes the extracted text, fields and tables to sheets in the spreadsheet where the add-on is used. Only that spreadsheet."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/script.container.ui",
+      "why": "Shows the OCRExtract menu, the sidebar and the Help dialog inside Google Sheets."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/drive",
+      "why": "Restricted scope. Opens the Drive files and folders the user names or picks (by link, ID or from the lists the add-on shows), lists the user's images, PDFs and folders for those pickers, creates the temporary Google Doc that Drive's OCR makes from a file and moves it to the trash afterwards (or keeps it when the user asks). Needed because the add-on reads files that are already in the user's Drive; files uploaded from the computer do not need it."
+    },
+    {
+      "scope": "https://www.googleapis.com/auth/documents",
+      "why": "Reads the recognized text from the Google Doc that Google Drive's OCR creates from the file."
+    }
+  ],
+  "dataUse": [
+    "OCRExtract reads only the image and PDF files the user chooses: files uploaded from the computer, and Drive files or folders the user names or picks.",
+    "Each file is converted to text by Google Drive's OCR as a temporary Google Doc in the user's own Drive, read, and moved to the trash unless the user chooses to keep it.",
+    "To offer pickers, the add-on lists the names, sizes and dates of the user's images, PDFs and folders in the sidebar; the lists are not stored.",
+    "The extracted text, detected fields and tables are written to sheets in the spreadsheet where the add-on is used, where everyone with access to the spreadsheet can read them.",
+    "A short history (file and folder names and counts of the last 30 operations, no email addresses) and the settings are stored in the spreadsheet's document properties.",
+    "No data is sent to any service outside Google."
+  ],
+  "externalServices": [],
+  "keywords": [
+    "ocr",
+    "text recognition",
+    "image to text",
+    "pdf to text",
+    "receipt scanner",
+    "invoice extraction",
+    "business card scanner",
+    "table extraction",
+    "data entry",
+    "google drive ocr",
+    "drive folder ocr"
+  ],
+  "screenshot": {
+    "open": "showBulkProcessingDialog",
+    "setup": [
+      {
+        "fn": "saveExtractionToSheet",
+        "args": [
+          {
+            "fileName": "cafe-receipt.jpg (example)",
+            "dataType": "receipt",
+            "text": "CORNER CAFE\n03/15/2026 08:42 AM\nLatte 4.50\nMuffin 3.25\nTax 0.62\nTOTAL 8.37"
+          }
+        ]
+      },
+      {
+        "fn": "saveExtractionToSheet",
+        "args": [
+          {
+            "fileName": "grocery.png (example)",
+            "dataType": "receipt",
+            "text": "GREEN GROCER\n03/16/2026 17:05\nApples 3.20\nBread 2.80\nTax 0.48\nTotal: 6.48"
+          }
+        ]
+      },
+      {
+        "fn": "saveExtractionToSheet",
+        "args": [
+          {
+            "fileName": "taxi.pdf (example)",
+            "dataType": "receipt",
+            "text": "CITY TAXI\n03/18/2026 22:15\nFare 18.00\nTax 1.44\nTotal 19.44"
+          }
+        ]
+      }
+    ],
+    "sheet": "OCR_Receipts"
+  }
+}

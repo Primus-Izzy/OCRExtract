@@ -1,87 +1,117 @@
 # OCRExtract
 
+**Extract text from images and PDFs into Google Sheets with Google Drive's OCR, including invoice, receipt and business card fields and tables.**
+
 **Author:** [Isreal Oyarinde](https://github.com/Primus-Izzy)
+Repository: <https://github.com/Primus-Izzy/OCRExtract> · Website: <https://primus-izzy.github.io/OCRExtract/>
 
-## 1. Summary
+## Features
 
-OCRExtract extracts text from images and PDFs stored in your Google Drive and writes it
-into a Google Sheet. It uses Drive's own OCR, so there is no third-party OCR service and
-no API key.
+- **Single file**: choose a JPEG, PNG, GIF or PDF from your computer, or a file that is already in your Google Drive (paste its link or ID, or pick it from a list of your Drive images and PDFs), and get its text in the sidebar, then save it to the results sheet (`OCR_Results`): file name, text, number of characters, date, and a link to the Google Doc if you keep it.
+- **Bulk processing**: choose several files at once, or list Drive files (links or IDs, or pick them); uploaded files are read one after another with real progress, Drive files in one run that stops cleanly before the six-minute limit and says how many files were left. The results are written to the sheet. Files of the wrong type or over 10 MB are skipped and listed.
+- **Drive folder**: paste a folder link or ID, or find a folder by name, and process the images and PDFs directly inside it (up to 50 files per run, in name order; subfolders are not searched), with the same options as bulk processing.
+- **Structured data**: for invoices (number, invoice date, due date, total, email), receipts (merchant, date, time, total, tax) and business cards (name, email, phone, website) OCRExtract looks for the usual labels and saves one row per document in `OCR_Invoices`, `OCR_Receipts` or `OCR_Business_Cards`. **Tables** (columns separated by tabs or several spaces) are saved to a new sheet, with numbers as numbers.
+- **Language hint** for Google's OCR (automatic detection by default).
+- **Clean-up** that trims spaces, normalizes line breaks and removes runs of blank lines, without changing words or numbers.
+- **Keep the Google Doc** option: the converted document stays in your Drive with the full text (cells hold at most 50,000 characters; longer text is shortened in the sheet).
+- Text that starts with `=`, `+`, `-` or `@` is always stored as text, never as a formula.
+- **History** of the last 30 operations, and **Settings** for the defaults.
 
-## 2. How the OCR actually works
+## What OCRExtract can read, and why it asks for access to your Drive
 
-Drive runs OCR as part of an **import conversion**: when an image or a scanned PDF is
-uploaded with the target mime type set to Google Docs, Drive recognises the text and puts
-it in the resulting document. OCRExtract does exactly that:
+OCRExtract reads images and PDFs from two places: files you **upload from your computer** through the sidebar, and files **already in your Google Drive** (by link or ID, picked from a list, or from a Drive folder). Reading files anywhere in your Drive needs the full-Drive permission `https://www.googleapis.com/auth/drive`, which Google classes as **restricted**: a public Marketplace listing with it needs Google's verification and an annual third-party security assessment. It is requested because "extract text from the files in my Drive" is a core feature; OCRExtract uses it only for the files and folders you name or pick, and to create and trash its temporary conversion document. Files you upload do not need it.
 
-1. `Drive.Files.create({name, mimeType: 'application/vnd.google-apps.document'}, blob,
-   {ocrLanguage})` — the Drive Advanced Service v3 call. If the project has the legacy v2
-   service enabled instead, `Drive.Files.insert(..., {ocr: true, ocrLanguage, convert: true})`
-   is used; both shapes are handled.
-2. `DocumentApp.openById(id).getBody().getText()` reads the recognised text.
-3. The temporary document is trashed in a `finally` block, so it is removed even when the
-   read fails.
+| What | Permission used |
+|---|---|
+| Open the Drive file or folder you name or pick, list your Drive images, PDFs and folders for the pickers | `drive` (restricted) |
+| Convert the file to a temporary Google Doc with Drive's OCR (Drive API v3 advanced service), then move it to the trash (or keep it if you ask) | `drive` |
+| Read the text of that Google Doc | `documents` |
+| Write the results to the spreadsheet | `spreadsheets.currentonly` |
+| Show the menu, sidebar and Help | `script.container.ui` |
 
-> `DriveApp.createFile(name, blob, mimeType)` does **not** perform OCR — that signature
-> takes string content and does no conversion. Earlier versions of this add-on used it and
-> therefore never extracted any text. There is also no "wait for OCR" sleep: the
-> conversion call returns after the conversion has happened.
+## Install
 
-### Requirement
+**Google Workspace Marketplace:** coming soon.
 
-The **Drive API advanced service must be enabled** for the script project
-(Extensions → Apps Script → Services → add "Drive API"). `appsscript.json` declares it, so
-a fresh deployment picks it up. If it is missing, extraction stops with an explicit error
-rather than silently returning empty text.
+### Try it from source
 
-## 3. Features
+**(a) Without any tools**
 
-* **Single file** — pick a file from Drive (or paste a file ID) and extract its text.
-* **Bulk** — select several files. Processing stops cleanly when it approaches the
-  Apps Script six-minute execution limit and reports how many files were left unprocessed
-  instead of dying mid-run.
-* **Folder** — process the supported files inside a Drive folder.
-* **Structured data** — regex parsers for invoices, receipts, business cards and
-  whitespace-delimited tables. These are heuristics over the OCR text, not a trained
-  document parser; they return only the fields they actually match.
-* **Text cleanup** — optional whitespace normalisation and a few common OCR confusions
-  (`0`/`O`, `1`/`l`). It is a heuristic and can change correct text.
-* **Write to sheet** — appends `File Name / Extracted Text / Text Length / Extraction Date`
-  rows to a results sheet (`OCR_Results` by default).
-* **History** — the last 100 operations are logged in Document Properties.
-* **Language hint** — an ISO 639-1 code passed to Drive to guide recognition. It does not
-  translate.
+1. Create a new Google Sheets spreadsheet.
+2. Open **Extensions > Apps Script**.
+3. In **Project Settings** (gear icon), tick **Show "appsscript.json" manifest file in editor**.
+4. For every file in [`src/`](src/), create a file with the same name in the editor and paste its contents:
+   `Code.gs` (script file), `appsscript.json` (replace the existing one), and the HTML files `Sidebar`, `Styles` and `Help`
+   (**+ > HTML**, enter the name without `.html`).
+5. The manifest enables the **Drive API** advanced service (v3). If the editor does not pick it up, add it under **Services > Drive API**.
+6. Save, then reload the spreadsheet. The menu appears under **Extensions** (as **OCRExtract** once installed as an add-on; a script added this way may show it under the project's name).
+7. The first time you use a menu item, Google asks you to authorize the script.
 
-Supported input types: `image/jpeg`, `image/png`, `image/gif`, `application/pdf`.
+**(b) With [clasp](https://github.com/google/clasp)** (Node.js 20 or later)
 
-## 4. Performance notes
+1. Turn on the Apps Script API at <https://script.google.com/home/usersettings>.
+2. In this folder run:
+   ```bash
+   npm install
+   npm run deploy -- login
+   npm run deploy -- setup
+   npm run deploy -- push
+   ```
+3. Open the project (`npm run deploy -- open`, or <https://script.google.com>) and choose **Deploy > Test deployments > Install**, then open a spreadsheet and use **Extensions > OCRExtract**.
 
-* File type is read with `getMimeType()` (a metadata read). An earlier version called
-  `getBlob().getContentType()`, which downloads the entire file just to learn its type.
-* The folder browser is bounded: `getDriveFolders(nameQuery, limit)` searches by name and
-  caps results (default 100, max 200), and tells you when the list was truncated. Walking
-  every folder in a Drive account cannot finish inside the execution limit.
-* Every extraction is one Drive upload plus one Docs read, so throughput is governed by
-  Drive conversion time and daily Drive quota.
+## Usage
 
-## 5. Technical stack
+1. **One file:** **Extensions > OCRExtract > Extract from Single File**. Choose **On my computer** and an image or PDF, or **In my Google Drive** and paste a link or ID (or click **Browse my Drive images and PDFs** and pick the file). Optionally choose a language, and click **Extract Text**. Then click **Save to Sheet**.
+2. **Many files:** **Extensions > OCRExtract > Bulk OCR Processing**. Choose several files (or Drive links and IDs, one per line), the document type (general text, invoices, receipts, business cards or tables) and click **Process All Files**.
+3. **A Drive folder:** **Extensions > OCRExtract > Process Drive Folder**. Paste the folder's link or ID, or search your folders by name and pick one, set the maximum number of files and click **Process Folder**.
+4. **Fields and tables:** **Extensions > OCRExtract > Structured Data**. Pick Invoice, Receipt, Business Card or Table Data, choose a file (from your computer or Drive) and click **Extract Structured Data**; check the fields and click **Save Structured Data to Sheet**.
+5. **History and settings:** the History tab lists recent operations; **Extensions > OCRExtract > Settings** sets the batch size, language, clean-up, results sheet name, default document type and whether converted documents are kept.
+6. **Help** explains all of this inside Google Sheets.
 
-* **Backend:** Google Apps Script (V8), Drive Advanced Service, `DriveApp`, `DocumentApp`.
-* **Frontend:** HTML Service sidebar. Server data is escaped with the file-local
-  `escapeHtml` helper before insertion into the DOM.
-* **Scopes:** `spreadsheets.currentonly`, `script.container.ui`, `drive`, `documents`,
-  `userinfo.email`. The broad `drive` scope is required because the add-on reads files the
-  user selects anywhere in their Drive and creates the temporary conversion document;
-  `drive.file` would only reach files this add-on itself created.
+Tips: sharp, well-lit scans with horizontal text work best. Google recommends files of 2 MB or less, and may only read the first pages of long PDFs.
 
-## 6. Known limitations
+## Permissions
 
-* OCR quality depends entirely on the source image. Low-resolution scans, skew and
-  handwriting all degrade results.
-* A file that Drive converts but that contains no recognisable text is reported as
-  "no text could be extracted", not as a success.
-* Temporary conversion documents are created in the Drive root before being trashed, so
-  brief Drive storage is used during processing.
-* Extracted text is written into a sheet in full; anyone with access to the spreadsheet can
-  read it. Do not OCR sensitive documents into a shared sheet without checking who has
-  access.
+| Scope | Why |
+|---|---|
+| `https://www.googleapis.com/auth/drive` | **Restricted scope.** Open the Drive files and folders you name or pick, list your Drive images, PDFs and folders for the pickers, create the temporary Google Doc that Drive's OCR makes from a file, and move it to the trash afterwards (or keep it when you ask). Needed because OCRExtract reads files that are already in your Drive. A public Marketplace listing with this scope needs Google's verification and an annual third-party security assessment. |
+| `https://www.googleapis.com/auth/documents` | Read the recognized text from that Google Doc. |
+| `https://www.googleapis.com/auth/spreadsheets.currentonly` | Write the results to sheets in this spreadsheet. Only the spreadsheet where you use the add-on. |
+| `https://www.googleapis.com/auth/script.container.ui` | Show the OCRExtract menu, sidebar and Help dialog inside Google Sheets. |
+
+## Privacy
+
+- The files you upload, and the Drive files you choose, are converted to text by Google Drive's OCR in **your own Google Drive** (a temporary Google Doc), read, and moved to the trash unless you keep them. **No data is sent to any service outside Google.**
+- OCRExtract opens only the Drive files and folders you name or pick; the lists in the pickers (names, sizes and dates of your images, PDFs and folders) are shown to you in the sidebar and are not stored.
+- The extracted text is written in full to a sheet of the spreadsheet: anyone who can open the spreadsheet can read it. Do not save text from sensitive documents into a shared spreadsheet.
+- Extracted text is written only to the spreadsheet where you use it. The history (file and folder names and counts of the last 30 operations, no email addresses) and the settings are stored in the spreadsheet's document properties.
+
+## Development
+
+```bash
+npm install
+npm test          # static checks, runtime smoke tests and unit tests (node:test)
+npm run test:ui   # renders the sidebar and Help dialog in headless Chromium and drives them
+npm run check     # readable static-check report
+```
+
+`npm run test:ui` needs Chromium for Playwright: `npx playwright install chromium`.
+
+Layout:
+
+- `src/` - the add-on: `Code.gs` (menu, OCR through the Drive API for uploads and Drive files and folders, field detection, sheets, history, settings), `Sidebar.html`, `Help.html`, `Styles.html` (shared CSS) and `appsscript.json` (with the Drive v3 advanced service).
+- `test/` - static, smoke and unit tests (`ocrextract.test.mjs`) and `fake-ocr.mjs`, a stand-in for Drive's OCR used by the tests.
+- `test-ui/` - browser tests, including `ocrextract-flows.test.mjs`, which uploads files through the sidebar.
+- `tools/` - the Apps Script mock (`gas-mock`), the static checker, the browser harness and the clasp deploy helper.
+
+There is no `specs/` folder for this add-on; this README describes what it does.
+
+See [TESTING.md](TESTING.md) for the test report and [CHANGELOG.md](CHANGELOG.md) for changes.
+
+## Contributing
+
+Issues and pull requests are welcome on GitHub: <https://github.com/Primus-Izzy/OCRExtract/issues>. Please run `npm test` and `npm run test:ui` before opening a pull request.
+
+## License
+
+MIT - see [LICENSE](LICENSE).
