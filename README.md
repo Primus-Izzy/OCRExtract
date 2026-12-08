@@ -4,64 +4,84 @@
 
 ## 1. Summary
 
-OCRExtract is a Google Sheets add-on that allows you to extract text from images and PDFs in your Google Drive and import it into a Google Sheet. It uses Google Drive's built-in OCR (Optical Character Recognition) capabilities, so there is no need for an external OCR service or API key. This makes it a simple and free solution for basic OCR tasks.
+OCRExtract extracts text from images and PDFs stored in your Google Drive and writes it
+into a Google Sheet. It uses Drive's own OCR, so there is no third-party OCR service and
+no API key.
 
-## 2. Core Features
+## 2. How the OCR actually works
 
-*   **Drive File Picker:**
-    *   Use the Google Drive file picker to select one or more images or PDFs to process.
-*   **OCR Extraction:**
-    *   For each selected file, the add-on will use Drive's built-in OCR to extract the text.
-*   **Import to Sheets:**
-    *   The extracted text will be imported into a new sheet in your active spreadsheet.
-    *   Each file's text will be placed in a separate row.
+Drive runs OCR as part of an **import conversion**: when an image or a scanned PDF is
+uploaded with the target mime type set to Google Docs, Drive recognises the text and puts
+it in the resulting document. OCRExtract does exactly that:
 
-## 3. Technical Stack
+1. `Drive.Files.create({name, mimeType: 'application/vnd.google-apps.document'}, blob,
+   {ocrLanguage})` — the Drive Advanced Service v3 call. If the project has the legacy v2
+   service enabled instead, `Drive.Files.insert(..., {ocr: true, ocrLanguage, convert: true})`
+   is used; both shapes are handled.
+2. `DocumentApp.openById(id).getBody().getText()` reads the recognised text.
+3. The temporary document is trashed in a `finally` block, so it is removed even when the
+   read fails.
 
-*   **Backend:** Google Apps Script, using the `Drive` Advanced Service.
-*   **Frontend:** A sidebar built with HTML Service for selecting files and initiating the OCR process.
-*   **Data Storage:** The add-on does not store any user data. It reads files from Drive and writes the extracted text to the active sheet.
+> `DriveApp.createFile(name, blob, mimeType)` does **not** perform OCR — that signature
+> takes string content and does no conversion. Earlier versions of this add-on used it and
+> therefore never extracted any text. There is also no "wait for OCR" sleep: the
+> conversion call returns after the conversion has happened.
 
-## 4. Implementation Roadmap
+### Requirement
 
-### Phase 1: Single File OCR (MVP)
-*   Implement the core functionality of extracting text from a single image or PDF.
-*   Create a simple sidebar UI that allows the user to select a file from Drive.
-*   The extracted text will be placed in the active cell.
+The **Drive API advanced service must be enabled** for the script project
+(Extensions → Apps Script → Services → add "Drive API"). `appsscript.json` declares it, so
+a fresh deployment picks it up. If it is missing, extraction stops with an explicit error
+rather than silently returning empty text.
 
-### Phase 2: Bulk OCR
-*   Add the ability to process multiple files at once.
-*   The extracted text from each file will be placed in a new row in the sheet.
+## 3. Features
 
-### Phase 3: Structured Data Extraction
-*   Add features for extracting structured data from documents, such as invoices or receipts.
-*   This could involve using regular expressions or other parsing techniques to identify and extract specific fields.
+* **Single file** — pick a file from Drive (or paste a file ID) and extract its text.
+* **Bulk** — select several files. Processing stops cleanly when it approaches the
+  Apps Script six-minute execution limit and reports how many files were left unprocessed
+  instead of dying mid-run.
+* **Folder** — process the supported files inside a Drive folder.
+* **Structured data** — regex parsers for invoices, receipts, business cards and
+  whitespace-delimited tables. These are heuristics over the OCR text, not a trained
+  document parser; they return only the fields they actually match.
+* **Text cleanup** — optional whitespace normalisation and a few common OCR confusions
+  (`0`/`O`, `1`/`l`). It is a heuristic and can change correct text.
+* **Write to sheet** — appends `File Name / Extracted Text / Text Length / Extraction Date`
+  rows to a results sheet (`OCR_Results` by default).
+* **History** — the last 100 operations are logged in Document Properties.
+* **Language hint** — an ISO 639-1 code passed to Drive to guide recognition. It does not
+  translate.
 
-### Phase 4: Scheduled OCR
-*   Allow users to schedule OCR jobs to run on a recurring basis.
-*   For example, you could set up a job to automatically OCR all new files that are added to a specific Drive folder.
+Supported input types: `image/jpeg`, `image/png`, `image/gif`, `application/pdf`.
 
-## 5. Market and Competition
+## 4. Performance notes
 
-*   **Target Audience:** Anyone who needs to extract text from images or PDFs.
-*   **Key Competitors:** There are many OCR tools available, both as standalone applications and as part of larger platforms. However, OCRExtract provides a simple and free solution that is deeply integrated with Google Workspace.
-*   **Competitive Advantage:**
-    *   **No External Service Required:** Uses Drive's built-in OCR, so there is no need for a separate API key or subscription.
-    *   **Simplicity:** Easy to use, with a simple and intuitive interface.
-    *   **Cost-Effective:** A free alternative to paid OCR services.
+* File type is read with `getMimeType()` (a metadata read). An earlier version called
+  `getBlob().getContentType()`, which downloads the entire file just to learn its type.
+* The folder browser is bounded: `getDriveFolders(nameQuery, limit)` searches by name and
+  caps results (default 100, max 200), and tells you when the list was truncated. Walking
+  every folder in a Drive account cannot finish inside the execution limit.
+* Every extraction is one Drive upload plus one Docs read, so throughput is governed by
+  Drive conversion time and daily Drive quota.
 
-## 6. Go-To-Market Strategy
+## 5. Technical stack
 
-*   **Positioning:** "The easiest way to get text out of your images and PDFs."
-*   **Distribution:** Publish on the Google Workspace Marketplace.
-*   **Content:** Create tutorials on how to use OCRExtract for common use cases, such as converting scanned documents to text or extracting data from invoices.
+* **Backend:** Google Apps Script (V8), Drive Advanced Service, `DriveApp`, `DocumentApp`.
+* **Frontend:** HTML Service sidebar. Server data is escaped with the file-local
+  `escapeHtml` helper before insertion into the DOM.
+* **Scopes:** `spreadsheets.currentonly`, `script.container.ui`, `drive`, `documents`,
+  `userinfo.email`. The broad `drive` scope is required because the add-on reads files the
+  user selects anywhere in their Drive and creates the temporary conversion document;
+  `drive.file` would only reach files this add-on itself created.
 
-## 7. Technical Feasibility and Quotas
+## 6. Known limitations
 
-*   The application is technically feasible using Google Apps Script.
-*   **Quotas to consider:**
-    *   **Drive API usage:** The number of files that can be processed per day is limited.
-    *   **Script runtime:** OCR can be a slow process, so the script may time out on large files or a large number of files.
-*   **Important Considerations:**
-    *   The accuracy of the OCR is dependent on the quality of the source image or PDF.
-    *   The add-on should provide clear feedback to the user about the progress of the OCR process.
+* OCR quality depends entirely on the source image. Low-resolution scans, skew and
+  handwriting all degrade results.
+* A file that Drive converts but that contains no recognisable text is reported as
+  "no text could be extracted", not as a success.
+* Temporary conversion documents are created in the Drive root before being trashed, so
+  brief Drive storage is used during processing.
+* Extracted text is written into a sheet in full; anyone with access to the spreadsheet can
+  read it. Do not OCR sensitive documents into a shared sheet without checking who has
+  access.

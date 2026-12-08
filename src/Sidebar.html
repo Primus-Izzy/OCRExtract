@@ -114,7 +114,7 @@
         <!-- Single File Tab -->
         <div id="single-tab" class="tab-content active">
             <div class="form-group">
-                <label class="form-label">File ID from Google Drive:</label>
+                <label class="form-label" for="single-file-id">File ID from Google Drive:</label>
                 <input type="text" class="form-input" id="single-file-id" placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms">
                 <div class="help-text">Right-click on a Drive file and select "Get shareable link" to get the ID</div>
             </div>
@@ -183,7 +183,7 @@
         <!-- Bulk Processing Tab -->
         <div id="bulk-tab" class="tab-content">
             <div class="form-group">
-                <label class="form-label">File IDs (one per line):</label>
+                <label class="form-label" for="bulk-file-ids">File IDs (one per line):</label>
                 <textarea class="form-textarea" id="bulk-file-ids" placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms&#10;1AbcDefGhIjKlMnOpQrStUvWxYz123456789"></textarea>
                 <div class="help-text">Enter Google Drive file IDs, one per line (max 20 files)</div>
             </div>
@@ -203,7 +203,7 @@
             </div>
 
             <div class="form-group">
-                <label class="form-label">Max Files per Batch:</label>
+                <label class="form-label" for="bulk-max-files">Max Files per Batch:</label>
                 <input type="number" class="form-input" id="bulk-max-files" value="10" min="1" max="20">
             </div>
 
@@ -248,9 +248,15 @@
         <!-- Folder Processing Tab -->
         <div id="folder-tab" class="tab-content">
             <div class="form-group">
-                <label class="form-label">Folder ID from Google Drive:</label>
+                <label class="form-label" for="folder-id">Folder ID from Google Drive:</label>
                 <input type="text" class="form-input" id="folder-id" placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms">
                 <div class="help-text">Right-click on a Drive folder and select "Get shareable link" to get the ID</div>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="folder-search">Find a folder by name:</label>
+                <input type="text" class="form-input" id="folder-search" placeholder="Leave empty to list the first 100 folders">
+                <div class="help-text">Drive folder lists are capped so the search cannot exceed the script time limit</div>
             </div>
 
             <div class="form-group">
@@ -265,10 +271,11 @@
                 <div class="file-list" id="drive-folders-list">
                     <div class="loading">Loading your Drive folders...</div>
                 </div>
+                <div class="help-text" id="drive-folders-note"></div>
             </div>
 
             <div class="form-group">
-                <label class="form-label">Max Files to Process:</label>
+                <label class="form-label" for="folder-max-files">Max Files to Process:</label>
                 <input type="number" class="form-input" id="folder-max-files" value="25" min="1" max="50">
             </div>
 
@@ -339,7 +346,7 @@
             </div>
 
             <div class="form-group">
-                <label class="form-label">File ID:</label>
+                <label class="form-label" for="structured-file-id">File ID:</label>
                 <input type="text" class="form-input" id="structured-file-id" placeholder="File ID for structured extraction">
             </div>
 
@@ -396,7 +403,7 @@
         <!-- Settings Tab -->
         <div id="settings-tab" class="tab-content">
             <div class="form-group">
-                <label class="form-label">Max Files per Batch:</label>
+                <label class="form-label" for="settings-max-files">Max Files per Batch:</label>
                 <input type="number" class="form-input" id="settings-max-files" value="20" min="1" max="50">
             </div>
 
@@ -415,7 +422,7 @@
             </div>
 
             <div class="form-group">
-                <label class="form-label">Default Sheet Name:</label>
+                <label class="form-label" for="settings-sheet-name">Default Sheet Name:</label>
                 <input type="text" class="form-input" id="settings-sheet-name" value="OCR_Results">
             </div>
 
@@ -427,7 +434,27 @@
             </div>
 
             <div class="form-group">
-                <label class="form-label">Default Data Type:</label>
+                <label class="form-label" for="settings-ocr-language">OCR Language Hint:</label>
+                <select class="form-select" id="settings-ocr-language">
+                    <option value="en">English (en)</option>
+                    <option value="fr">French (fr)</option>
+                    <option value="de">German (de)</option>
+                    <option value="es">Spanish (es)</option>
+                    <option value="pt">Portuguese (pt)</option>
+                    <option value="it">Italian (it)</option>
+                    <option value="nl">Dutch (nl)</option>
+                    <option value="ru">Russian (ru)</option>
+                    <option value="ar">Arabic (ar)</option>
+                    <option value="hi">Hindi (hi)</option>
+                    <option value="zh">Chinese (zh)</option>
+                    <option value="ja">Japanese (ja)</option>
+                    <option value="ko">Korean (ko)</option>
+                </select>
+                <div class="help-text">Passed to Drive as an ISO 639-1 hint. It guides recognition; it does not translate.</div>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="settings-data-type">Default Data Type:</label>
                 <select class="form-select" id="settings-data-type">
                     <option value="general">General Text</option>
                     <option value="invoice">Invoice</option>
@@ -460,6 +487,9 @@
         let selectedFiles = [];
         let selectedDataType = 'general';
         let currentOCRResult = null;
+        let currentStructuredResult = null;
+
+        function escapeHtml(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 
         function switchTab(tabName) {
             document.querySelectorAll('.tab').forEach(tab => tab.classList.remove('active'));
@@ -503,11 +533,11 @@
                 const fileSize = formatFileSize(file.size);
                 
                 filesHtml += `
-                    <div class="file-item" onclick="selectSingleFile('${file.id}', '${file.name}', this)">
+                    <div class="file-item" onclick="selectSingleFile(this.dataset.fileId, this.dataset.fileName, this)" data-file-id="${escapeHtml(file.id)}" data-file-name="${escapeHtml(file.name)}">
                         <div class="file-icon">${fileExtension}</div>
                         <div class="file-info">
-                            <div class="file-name">${file.name}</div>
-                            <div class="file-details">${fileSize} • ${new Date(file.lastModified).toLocaleDateString()}</div>
+                            <div class="file-name">${escapeHtml(file.name)}</div>
+                            <div class="file-details">${escapeHtml(fileSize)} • ${escapeHtml(new Date(file.lastModified).toLocaleDateString())}</div>
                         </div>
                     </div>`;
             });
@@ -602,11 +632,11 @@
             let filesHtml = '';
             fileIds.forEach((fileId, index) => {
                 filesHtml += `
-                    <div class="file-item selected" data-file-id="${fileId}">
+                    <div class="file-item selected" data-file-id="${escapeHtml(fileId)}">
                         <div class="file-icon">FILE</div>
                         <div class="file-info">
                             <div class="file-name">File ${index + 1}</div>
-                            <div class="file-details">ID: ${fileId}</div>
+                            <div class="file-details">ID: ${escapeHtml(fileId)}</div>
                         </div>
                     </div>`;
             });
@@ -666,19 +696,23 @@
         function displayBulkResults(result) {
             const statsDiv = document.getElementById('bulk-summary-stats');
             let content = `<strong>Processing Summary:</strong><br>`;
-            content += `• Total Files: ${selectedFiles.length}<br>`;
-            content += `• Successfully Processed: ${result.totalProcessed}<br>`;
-            content += `• Failed: ${result.totalFailed}<br>`;
-            
-            if (result.sheetWriteResult) {
-                content += `• Written to Sheet: ${result.sheetWriteResult.rowsWritten} rows<br>`;
-                content += `• Sheet: ${result.sheetWriteResult.sheetName}`;
+            content += `• Total Files: ${escapeHtml(selectedFiles.length)}<br>`;
+            content += `• Successfully Processed: ${escapeHtml(result.totalProcessed)}<br>`;
+            content += `• Failed: ${escapeHtml(result.totalFailed)}<br>`;
+
+            if (result.stoppedEarly) {
+                content += `• <strong>Stopped early to stay inside the script time limit — ${escapeHtml(result.remainingFiles)} file(s) were not processed.</strong><br>`;
             }
-            
+
+            if (result.sheetWriteResult) {
+                content += `• Written to Sheet: ${escapeHtml(result.sheetWriteResult.rowsWritten)} rows<br>`;
+                content += `• Sheet: ${escapeHtml(result.sheetWriteResult.sheetName)}`;
+            }
+
             if (result.failedFiles.length > 0) {
                 content += `<br><br><strong>Errors:</strong><br>`;
                 result.failedFiles.slice(0, 3).forEach(failure => {
-                    content += `• ${failure.error}<br>`;
+                    content += `• ${escapeHtml(failure.error)}<br>`;
                 });
             }
             
@@ -686,33 +720,41 @@
         }
 
         function loadDriveFolders() {
+            const term = document.getElementById('folder-search').value.trim();
+            document.getElementById('drive-folders-browser').classList.remove('hidden');
+            document.getElementById('drive-folders-list').innerHTML = '<div class="loading">Searching your Drive folders...</div>';
+            document.getElementById('drive-folders-note').textContent = '';
+
             google.script.run
                 .withSuccessHandler((result) => {
                     if (result.success) {
                         displayDriveFolders(result.folders);
-                        document.getElementById('drive-folders-browser').classList.remove('hidden');
+                        document.getElementById('drive-folders-note').textContent = result.truncated
+                            ? `Showing the first ${result.limit} matches. Narrow the search to see others.`
+                            : `${result.folders.length} folder(s) found.`;
                     } else {
+                        document.getElementById('drive-folders-list').innerHTML = '';
                         showMessage('Failed to load Drive folders: ' + result.error, 'error');
                     }
                 })
                 .withFailureHandler(onError)
-                .getDriveFolders();
+                .getDriveFolders(term, 100);
         }
 
         function displayDriveFolders(folders) {
             const foldersList = document.getElementById('drive-folders-list');
             
             if (folders.length === 0) {
-                foldersList.innerHTML = '<div class="loading">No folders found in your Drive</div>';
+                foldersList.innerHTML = '<div class="loading">No matching folders found</div>';
                 return;
             }
 
             let foldersHtml = '';
             folders.forEach(folder => {
                 foldersHtml += `
-                    <div class="folder-item" onclick="selectFolder('${folder.id}', '${folder.name}', this)">
+                    <div class="folder-item" onclick="selectFolder(this.dataset.folderId, this.dataset.folderName, this)" data-folder-id="${escapeHtml(folder.id)}" data-folder-name="${escapeHtml(folder.name)}">
                         <i class="material-icons folder-icon">folder</i>
-                        <div class="folder-name">${folder.name}</div>
+                        <div class="folder-name">${escapeHtml(folder.name)}</div>
                     </div>`;
             });
             
@@ -777,13 +819,17 @@
 
         function displayFolderResults(result) {
             const statsDiv = document.getElementById('folder-summary-stats');
-            let content = `<strong>Folder: ${result.folderName}</strong><br>`;
-            content += `• Total Supported Files: ${result.totalFilesInFolder}<br>`;
-            content += `• Successfully Processed: ${result.totalProcessed}<br>`;
-            content += `• Failed: ${result.totalFailed}<br>`;
-            
+            let content = `<strong>Folder: ${escapeHtml(result.folderName)}</strong><br>`;
+            content += `• Total Supported Files: ${escapeHtml(result.totalFilesInFolder)}<br>`;
+            content += `• Successfully Processed: ${escapeHtml(result.totalProcessed)}<br>`;
+            content += `• Failed: ${escapeHtml(result.totalFailed)}<br>`;
+
+            if (result.stoppedEarly) {
+                content += `• <strong>Stopped early to stay inside the script time limit — ${escapeHtml(result.remainingFiles)} file(s) were not processed.</strong><br>`;
+            }
+
             if (result.sheetWriteResult) {
-                content += `• Written to Sheet: ${result.sheetWriteResult.rowsWritten} rows`;
+                content += `• Written to Sheet: ${escapeHtml(result.sheetWriteResult.rowsWritten)} rows`;
             }
             
             statsDiv.innerHTML = content;
@@ -817,9 +863,10 @@
                     document.getElementById('structured-progress').classList.add('hidden');
                     
                     if (result.success) {
+                        currentStructuredResult = result;
                         document.getElementById('structured-raw-text').textContent = result.extractedText;
                         document.getElementById('structured-result').classList.remove('hidden');
-                        
+
                         if (result.structuredData) {
                             document.getElementById('structured-data-content').textContent = JSON.stringify(result.structuredData, null, 2);
                             document.getElementById('structured-data-result').classList.remove('hidden');
@@ -865,7 +912,27 @@
         }
 
         function saveStructuredToSheet() {
-            showMessage('Structured data save functionality would be implemented here', 'success');
+            if (!currentStructuredResult) {
+                showMessage('Nothing to save. Run a structured extraction first.', 'error');
+                return;
+            }
+
+            const extractedTexts = [{
+                fileName: currentStructuredResult.fileName,
+                text: currentStructuredResult.extractedText,
+                structuredData: currentStructuredResult.structuredData || null
+            }];
+
+            google.script.run
+                .withSuccessHandler((result) => {
+                    if (result.success) {
+                        showMessage(`Saved to sheet "${result.sheetName}" (${result.rowsWritten} row(s))`, 'success');
+                    } else {
+                        showMessage('Save failed: ' + result.error, 'error');
+                    }
+                })
+                .withFailureHandler(onError)
+                .writeExtractedTextToSheet(extractedTexts, { clearSheet: false, includeStructuredData: true });
         }
 
         function loadOCRHistory() {
@@ -896,11 +963,11 @@
                 historyHtml += `
                     <div class="history-item">
                         <div class="history-header">
-                            <div class="history-operation">${entry.operation}</div>
-                            <div class="history-timestamp">${timestamp}</div>
+                            <div class="history-operation">${escapeHtml(entry.operation)}</div>
+                            <div class="history-timestamp">${escapeHtml(timestamp)}</div>
                         </div>
                         <div class="history-details">
-                            ${getOperationSummary(entry.operation, entry.details)}
+                            ${escapeHtml(getOperationSummary(entry.operation, entry.details))}
                         </div>
                     </div>`;
             });
@@ -930,6 +997,7 @@
                     document.getElementById('settings-sheet-name').value = settings.defaultSheetName;
                     document.getElementById('settings-structured-data').checked = settings.includeStructuredData;
                     document.getElementById('settings-data-type').value = settings.defaultDataType;
+                    document.getElementById('settings-ocr-language').value = settings.ocrLanguage || 'en';
                 })
                 .withFailureHandler(onError)
                 .getOCRExtractSettings();
@@ -942,7 +1010,8 @@
                 autoWriteToSheet: document.getElementById('settings-auto-write').checked,
                 defaultSheetName: document.getElementById('settings-sheet-name').value,
                 includeStructuredData: document.getElementById('settings-structured-data').checked,
-                defaultDataType: document.getElementById('settings-data-type').value
+                defaultDataType: document.getElementById('settings-data-type').value,
+                ocrLanguage: document.getElementById('settings-ocr-language').value
             };
 
             google.script.run
@@ -965,6 +1034,7 @@
                 document.getElementById('settings-sheet-name').value = 'OCR_Results';
                 document.getElementById('settings-structured-data').checked = false;
                 document.getElementById('settings-data-type').value = 'general';
+                document.getElementById('settings-ocr-language').value = 'en';
                 saveSettings();
             }
         }
@@ -978,7 +1048,7 @@
         }
 
         function showMessage(message, type) {
-            document.getElementById('status-message').innerHTML = `<div class="${type}">${message}</div>`;
+            document.getElementById('status-message').innerHTML = `<div class="${type}">${escapeHtml(message)}</div>`;
             setTimeout(() => document.getElementById('status-message').innerHTML = '', 5000);
         }
 

@@ -17,7 +17,7 @@ function onInstall(e) {
 
 function onOpen(e) {
   const ui = SpreadsheetApp.getUi();
-  ui.createMenu('👁️ OCRExtract')
+  ui.createAddonMenu()
     .addItem('📱 Open OCR Center', 'showSidebar')
     .addSeparator()
     .addItem('🔍 Extract from Single File', 'showSingleFileDialog')
@@ -56,12 +56,18 @@ function showHelp() {
   const ui = SpreadsheetApp.getUi();
   ui.alert(
     'OCRExtract Help',
-    'OCRExtract helps you extract text from images and PDFs using Google Drive\'s OCR.\n\n' +
+    'OCRExtract extracts text from images and PDFs in your Google Drive using\n' +
+    'Drive\'s own OCR, via the Drive Advanced Service.\n\n' +
     '• Use "Extract from Single File" for individual files\n' +
     '• Use "Bulk OCR Processing" for multiple files\n' +
-    '• Use "Process Drive Folder" to OCR entire folders\n' +
-    '• Supports images (JPG, PNG, GIF) and PDF files\n\n' +
-    'Click "Open OCR Center" to get started!',
+    '• Use "Process Drive Folder" to OCR a folder\n' +
+    '• Supports JPEG, PNG, GIF and PDF\n\n' +
+    'Each file is uploaded to Drive as a temporary Google Doc so Drive can run OCR\n' +
+    'on it; the temporary document is deleted immediately afterwards.\n\n' +
+    'Requires the Drive API advanced service to be enabled for this script project\n' +
+    '(Extensions -> Apps Script -> Services -> Drive API). Without it, extraction\n' +
+    'stops with an error rather than returning empty text.\n\n' +
+    'OCR accuracy depends on the source image; the language hint can be set in Settings.',
     ui.ButtonSet.OK
   );
 }
@@ -73,23 +79,17 @@ function extractTextFromFile(fileId, options = {}) {
   try {
     const file = DriveApp.getFileById(fileId);
     const fileName = file.getName();
-    const mimeType = file.getBlob().getContentType();
-    
+    const mimeType = file.getMimeType();
+
     if (!isSupportedFileType(mimeType)) {
       return {
         success: false,
         error: `Unsupported file type: ${mimeType}. Supported types: images (JPG, PNG, GIF) and PDFs.`
       };
     }
-    
-    let extractedText = '';
-    
-    if (mimeType === 'application/pdf') {
-      extractedText = extractTextFromPDF(file);
-    } else if (mimeType.startsWith('image/')) {
-      extractedText = extractTextFromImage(file);
-    }
-    
+
+    const extractedText = ocrFileToText_(file, options.ocrLanguage);
+
     if (!extractedText || extractedText.trim() === '') {
       return {
         success: false,
@@ -101,27 +101,28 @@ function extractTextFromFile(fileId, options = {}) {
     if (options.cleanText) {
       processedText = cleanExtractedText(extractedText);
     }
-    
-    if (options.extractStructuredData) {
-      const structuredData = extractStructuredData(processedText, options.dataType);
-      if (structuredData) {
-        processedText = structuredData;
-      }
-    }
-    
+
+    // Structured data is returned alongside the text, never in place of it:
+    // overwriting processedText with an object made extractedText render as
+    // "[object Object]" and left structuredData permanently unset in the UI.
+    const structuredData = options.extractStructuredData
+      ? extractStructuredData(processedText, options.dataType)
+      : null;
+
     logOCROperation('EXTRACT_SINGLE', {
       fileId: fileId,
       fileName: fileName,
       mimeType: mimeType,
       textLength: processedText.length
     });
-    
+
     return {
       success: true,
       fileName: fileName,
       fileId: fileId,
       mimeType: mimeType,
       extractedText: processedText,
+      structuredData: structuredData,
       originalLength: extractedText.length,
       processedLength: processedText.length
     };
@@ -132,51 +133,78 @@ function extractTextFromFile(fileId, options = {}) {
   }
 }
 
+const GOOGLE_DOC_MIME = 'application/vnd.google-apps.document';
+
 /**
- * Extract text from image using Google Drive OCR
+ * Runs Drive OCR on an image or PDF and returns the recognised text.
+ *
+ * OCR happens inside Drive's import conversion: the file is uploaded through the
+ * Drive Advanced Service with the target mime type set to Google Docs, which runs
+ * OCR on images and scanned PDFs. `DriveApp.createFile(name, blob, mimeType)`
+ * cannot do this - that signature expects string content and performs no
+ * conversion at all.
+ *
+ * The advanced service must be enabled for this project (Services -> Drive API).
+ * Both the v3 (`Files.create`) and legacy v2 (`Files.insert`) shapes are handled
+ * because the enabled version differs between projects.
+ *
+ * The temporary Google Doc is always trashed, including on failure.
  */
-function extractTextFromImage(file) {
+function ocrFileToText_(file, ocrLanguage) {
+  if (typeof Drive === 'undefined' || !Drive.Files) {
+    throw new Error('The Drive Advanced Service is not enabled for this script project. ' +
+      'Enable it under Services -> Drive API, then try again. Without it no OCR can be performed.');
+  }
+
+  const language = normaliseOcrLanguage_(ocrLanguage || getOCRExtractSettings().ocrLanguage);
+  const tempName = `OCRExtract temp - ${file.getName()}`;
+  let tempId = null;
+
   try {
     const blob = file.getBlob();
-    const tempDoc = DriveApp.createFile(`temp_ocr_${Date.now()}`, blob, 'application/vnd.google-apps.document');
-    
-    Utilities.sleep(3000);
-    
-    const docFile = DriveApp.getFileById(tempDoc.getId());
-    const doc = DocumentApp.openById(tempDoc.getId());
-    const text = doc.getBody().getText();
-    
-    DriveApp.getFileById(tempDoc.getId()).setTrashed(true);
-    
-    return text;
-    
-  } catch (error) {
-    console.error('Error extracting text from image:', error);
-    return '';
+    let created;
+
+    if (typeof Drive.Files.insert === 'function') {
+      // Drive Advanced Service v2
+      created = Drive.Files.insert(
+        { title: tempName, mimeType: GOOGLE_DOC_MIME },
+        blob,
+        { ocr: true, ocrLanguage: language, convert: true }
+      );
+    } else {
+      // Drive Advanced Service v3 - converting an image/PDF upload to a Doc runs OCR
+      created = Drive.Files.create(
+        { name: tempName, mimeType: GOOGLE_DOC_MIME },
+        blob,
+        { ocrLanguage: language }
+      );
+    }
+
+    tempId = created && created.id;
+    if (!tempId) {
+      throw new Error('Drive did not return a converted document for this file, so no text could be extracted.');
+    }
+
+    return DocumentApp.openById(tempId).getBody().getText();
+
+  } finally {
+    if (tempId) {
+      try {
+        DriveApp.getFileById(tempId).setTrashed(true);
+      } catch (cleanupError) {
+        console.error(`OCRExtract: could not remove temporary file ${tempId}:`, cleanupError);
+      }
+    }
   }
 }
 
 /**
- * Extract text from PDF using Google Drive OCR
+ * Drive expects an ISO 639-1 hint. Anything unrecognised is dropped so Drive
+ * falls back to auto-detection rather than failing the request.
  */
-function extractTextFromPDF(file) {
-  try {
-    const blob = file.getBlob();
-    const tempDoc = DriveApp.createFile(`temp_ocr_pdf_${Date.now()}`, blob, 'application/vnd.google-apps.document');
-    
-    Utilities.sleep(5000);
-    
-    const doc = DocumentApp.openById(tempDoc.getId());
-    const text = doc.getBody().getText();
-    
-    DriveApp.getFileById(tempDoc.getId()).setTrashed(true);
-    
-    return text;
-    
-  } catch (error) {
-    console.error('Error extracting text from PDF:', error);
-    return '';
-  }
+function normaliseOcrLanguage_(language) {
+  const code = String(language || '').trim().toLowerCase().slice(0, 2);
+  return /^[a-z]{2}$/.test(code) ? code : 'en';
 }
 
 /**
@@ -195,10 +223,18 @@ function bulkExtractText(fileIds, options = {}) {
     
     const maxFiles = options.maxFiles || 20;
     const filesToProcess = fileIds.slice(0, maxFiles);
-    
+    const startTime = Date.now();
+    const TIME_BUDGET_MS = 4.5 * 60 * 1000; // stay inside the 6-minute execution cap
+
     for (let i = 0; i < filesToProcess.length; i++) {
       const fileId = filesToProcess[i];
-      
+
+      if (Date.now() - startTime > TIME_BUDGET_MS) {
+        results.stoppedEarly = true;
+        results.remainingFiles = filesToProcess.length - i;
+        break;
+      }
+
       try {
         const result = extractTextFromFile(fileId, options);
         
@@ -210,7 +246,8 @@ function bulkExtractText(fileIds, options = {}) {
           });
           results.extractedTexts.push({
             fileName: result.fileName,
-            text: result.extractedText
+            text: result.extractedText,
+            structuredData: result.structuredData || null
           });
           results.totalProcessed++;
         } else {
@@ -220,11 +257,7 @@ function bulkExtractText(fileIds, options = {}) {
           });
           results.totalFailed++;
         }
-        
-        if (i > 0 && i % 3 === 0) {
-          Utilities.sleep(2000);
-        }
-        
+
       } catch (error) {
         console.error(`Error processing file ${fileId}:`, error);
         results.failedFiles.push({
@@ -243,7 +276,8 @@ function bulkExtractText(fileIds, options = {}) {
     logOCROperation('BULK_EXTRACT', {
       totalFiles: filesToProcess.length,
       processedFiles: results.totalProcessed,
-      failedFiles: results.totalFailed
+      failedFiles: results.totalFailed,
+      stoppedEarly: !!results.stoppedEarly
     });
     
     return results;
@@ -265,9 +299,9 @@ function processDriveFolder(folderId, options = {}) {
     
     while (files.hasNext()) {
       const file = files.next();
-      const mimeType = file.getBlob().getContentType();
-      
-      if (isSupportedFileType(mimeType)) {
+
+      // getMimeType() reads Drive metadata; getBlob() would download the whole file.
+      if (isSupportedFileType(file.getMimeType())) {
         supportedFiles.push(file.getId());
       }
     }
@@ -314,40 +348,32 @@ function writeExtractedTextToSheet(extractedTexts, options = {}) {
       sheet.clear();
     }
     
+    // A fixed five-column shape: a variable width meant a sheet whose header was
+    // written without the structured column later received a fifth value with no
+    // header above it.
+    const headers = ['File Name', 'Extracted Text', 'Text Length', 'Extraction Date', 'Structured Data'];
+
     if (sheet.getLastRow() === 0) {
-      const headers = ['File Name', 'Extracted Text', 'Text Length', 'Extraction Date'];
-      if (options.includeStructuredData) {
-        headers.push('Structured Data');
-      }
-      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-      sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
     }
-    
+
     const startRow = sheet.getLastRow() + 1;
-    const rows = [];
-    
-    extractedTexts.forEach(item => {
-      const row = [
+    const timestamp = new Date().toISOString();
+
+    const rows = extractedTexts.map(item => {
+      const text = item.text == null ? '' : String(item.text);
+      return [
         item.fileName,
-        item.text,
-        item.text.length,
-        new Date().toISOString()
+        text,
+        text.length,
+        timestamp,
+        item.structuredData ? JSON.stringify(item.structuredData) : ''
       ];
-      
-      if (options.includeStructuredData && item.structuredData) {
-        row.push(JSON.stringify(item.structuredData));
-      } else if (options.includeStructuredData) {
-        row.push('');
-      }
-      
-      rows.push(row);
     });
-    
+
     if (rows.length > 0) {
-      const range = sheet.getRange(startRow, 1, rows.length, rows[0].length);
-      range.setValues(rows);
-      
-      sheet.autoResizeColumns(1, rows[0].length);
+      sheet.getRange(startRow, 1, rows.length, headers.length).setValues(rows);
+      sheet.autoResizeColumns(1, headers.length);
     }
     
     return {
@@ -540,7 +566,7 @@ function getDriveOCRFiles(maxFiles = 100) {
         files.push({
           id: file.getId(),
           name: file.getName(),
-          mimeType: file.getBlob().getContentType(),
+          mimeType: file.getMimeType(),
           size: file.getSize(),
           lastModified: file.getLastUpdated().toISOString(),
           url: file.getUrl()
@@ -564,14 +590,22 @@ function getDriveOCRFiles(maxFiles = 100) {
 }
 
 /**
- * Get user's Drive folders
+ * Get Drive folders, optionally filtered by name.
+ *
+ * Bounded on purpose: walking every folder in a Drive account exhausts the
+ * execution time limit long before the list is useful.
  */
-function getDriveFolders() {
+function getDriveFolders(nameQuery, maxFolders) {
   try {
+    const limit = Math.min(Math.max(parseInt(maxFolders, 10) || 100, 1), 200);
+    const term = String(nameQuery || '').trim();
+
+    const folderIterator = term
+      ? DriveApp.searchFolders(`title contains '${term.replace(/['\\]/g, '\\$&')}' and trashed = false`)
+      : DriveApp.getFolders();
+
     const folders = [];
-    const folderIterator = DriveApp.getFolders();
-    
-    while (folderIterator.hasNext()) {
+    while (folderIterator.hasNext() && folders.length < limit) {
       const folder = folderIterator.next();
       folders.push({
         id: folder.getId(),
@@ -579,14 +613,18 @@ function getDriveFolders() {
         url: folder.getUrl()
       });
     }
-    
+
+    const truncated = folderIterator.hasNext();
     folders.sort((a, b) => a.name.localeCompare(b.name));
-    
+
     return {
       success: true,
-      folders: folders
+      folders: folders,
+      truncated: truncated,
+      limit: limit,
+      searchTerm: term
     };
-    
+
   } catch (error) {
     console.error('Error getting Drive folders:', error);
     return { success: false, error: error.toString() };
@@ -661,7 +699,8 @@ function getOCRExtractSettings() {
       autoWriteToSheet: true,
       defaultSheetName: 'OCR_Results',
       includeStructuredData: false,
-      defaultDataType: 'general'
+      defaultDataType: 'general',
+      ocrLanguage: 'en'
     };
     
     const settingsData = PropertiesService.getDocumentProperties().getProperty('OCR_settings');
@@ -676,7 +715,8 @@ function getOCRExtractSettings() {
       autoWriteToSheet: true,
       defaultSheetName: 'OCR_Results',
       includeStructuredData: false,
-      defaultDataType: 'general'
+      defaultDataType: 'general',
+      ocrLanguage: 'en'
     };
   }
 }
