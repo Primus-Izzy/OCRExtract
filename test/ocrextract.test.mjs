@@ -1,8 +1,12 @@
 // Unit tests for OCRExtract, run against the gas-mock Apps Script runtime. The Drive advanced
 // service (a permissive recorder in the mock) and DocumentApp are replaced with fakes
 // (test/fake-ocr.mjs) that record the conversion and return the "recognized" text of each file.
+// The mock Drive lets the add-on open every file; tests that need drive.file behaviour (a file the
+// user did not pick) make DriveApp.getFileById refuse those IDs with Drive's access error.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAddonRuntime } from '../tools/gas-mock/index.mjs';
 import { installFakeOcr } from './fake-ocr.mjs';
@@ -27,15 +31,17 @@ const isDate = v => Object.prototype.toString.call(v) === '[object Date]';
 test('the menu builds in AuthMode.NONE, opens the sidebar on the right tab, and Help explains what can be read', () => {
   const rt = createAddonRuntime(SRC);
   const items = rt.open('NONE');
-  assert.deepEqual(items.map(i => i.functionName), ['showSidebar', 'showSingleFileDialog', 'showBulkProcessingDialog', 'showFolderProcessingDialog', 'showStructuredDialog', 'showSettings', 'showHelp']);
-  for (const [fn, tab] of [['showSidebar', 'single'], ['showBulkProcessingDialog', 'bulk'], ['showFolderProcessingDialog', 'folder'], ['showStructuredDialog', 'structured'], ['showSettings', 'settings']]) {
+  assert.deepEqual(items.map(i => i.functionName), ['showSidebar', 'showSingleFileDialog', 'showBulkProcessingDialog', 'showStructuredDialog', 'showSettings', 'showHelp']);
+  for (const [fn, tab] of [['showSidebar', 'single'], ['showBulkProcessingDialog', 'bulk'], ['showStructuredDialog', 'structured'], ['showSettings', 'settings']]) {
     rt.call(fn);
     assert.match(rt.lastUi().html, new RegExp(`data-initial-tab="${tab}"`));
     assert.doesNotMatch(rt.lastUi().html, /fonts\.googleapis\.com|<\?/);
   }
+  assert.doesNotMatch(rt.lastUi().html, /data-tab="folder"|drive-ref|getDriveOCRFiles|Paste a Drive/, 'no folder tab, no Drive list, no field for pasted links or IDs');
   rt.call('showHelp');
-  assert.match(rt.lastUi().html, /Why OCRExtract asks for access to your Drive[\s\S]*restricted permission/);
-  assert.match(rt.lastUi().html, /A whole Drive folder/);
+  assert.match(rt.lastUi().html, /What OCRExtract can open in your Drive[\s\S]*only gets access to the files you pick/);
+  assert.match(rt.lastUi().html, /Files in a Drive folder[\s\S]*open the folder in the picker and select its files/);
+  assert.doesNotMatch(rt.lastUi().html, /restricted permission|paste/i);
 });
 
 test('OCR converts the upload with Drive v3, reads the Doc with DocumentApp and trashes it', () => {
@@ -206,22 +212,49 @@ test('settings: defaults, values left by version 1.0.0, validation, and their ef
 });
 
 // ---------------------------------------------------------------------------
-// Files that are already in Google Drive (the owner's feature)
+// Files in Google Drive, picked with Google's file picker (drive.file)
 // ---------------------------------------------------------------------------
 
 const plain = v => JSON.parse(JSON.stringify(v));
+const NO_ACCESS = 'OCRExtract can only read files you pick or upload. Use Pick files to give it access.';
+const NOT_SET_UP = 'The file picker is not set up yet. The add-on\'s publisher needs to add PICKER_API_KEY and PICKER_APP_ID to the script properties (see PUBLISHING.md).';
 
-/** Puts a file in the mock Drive (optionally in a folder); returns its ID. */
-function addDriveFile(rt, name, mimeType = 'image/png', content = 'fake image bytes', folderId = null) {
-  return rt.eval(`(function () {
-    var blob = Utilities.newBlob(${JSON.stringify(content)}, ${JSON.stringify(mimeType)}, ${JSON.stringify(name)});
-    return ${folderId ? `DriveApp.getFolderById(${JSON.stringify(folderId)})` : 'DriveApp'}.createFile(blob).getId();
+/** Puts a file in the mock Drive, standing for a file the user picked; returns its ID. */
+function addDriveFile(rt, name, mimeType = 'image/png', content = 'fake image bytes') {
+  return rt.eval(`DriveApp.createFile(Utilities.newBlob(${JSON.stringify(content)}, ${JSON.stringify(mimeType)}, ${JSON.stringify(name)})).getId()`);
+}
+
+/** drive.file in the mock: DriveApp.getFileById refuses these IDs with Drive's own error. */
+function refuseAccess(rt, ...ids) {
+  rt.eval(`(function () {
+    var refused = ${JSON.stringify(ids)};
+    var real = DriveApp.getFileById;
+    DriveApp.getFileById = function (id) {
+      if (refused.indexOf(String(id)) >= 0) throw new Error('No item with the given ID could be found. Or perhaps you do not have permission to access it.');
+      return real(id);
+    };
   })()`);
 }
 
-const addDriveFolder = (rt, name) => rt.eval(`DriveApp.createFolder(${JSON.stringify(name)}).getId()`);
+/** Records every value the add-on writes to the user cache. */
+function recordCachePuts(rt) {
+  rt.eval(`(function () {
+    var cache = CacheService.getUserCache();
+    var put = cache.put;
+    globalThis.__cachePuts = [];
+    cache.put = function (key, value, seconds) {
+      globalThis.__cachePuts.push(String(key) + ' = ' + String(value));
+      return put(key, value, seconds);
+    };
+  })()`);
+  return () => plain(rt.eval('globalThis.__cachePuts'));
+}
 
-test('Drive file: extracted by ID or link, checked from its metadata, and the temporary document trashed', () => {
+function rowsOfHistory(rt) {
+  return rt.callFromClient('getOCRHistory').history;
+}
+
+test('Drive file: a picked file is extracted by its ID, checked from its metadata, and the temporary document trashed', () => {
   const { rt, calls } = runtime({ 'scan.png': 'Hello from Drive', 'letter.pdf': 'Dear Sam' });
   const png = addDriveFile(rt, 'scan.png', 'image/png', 'PNG BYTES');
   const pdf = addDriveFile(rt, 'letter.pdf', 'application/pdf', 'PDF BYTES');
@@ -231,36 +264,44 @@ test('Drive file: extracted by ID or link, checked from its metadata, and the te
   assert.deepEqual(calls.created[0], { id: 'ocr-doc-1', name: 'OCR - scan', mimeType: 'application/vnd.google-apps.document', blobType: 'image/png', blobName: 'scan.png', bytes: 9, options: { ocrLanguage: 'fr' } });
   assert.deepEqual(calls.trashed.map(t => t.id), ['ocr-doc-1']);
   assert.equal(rt.eval(`DriveApp.getFileById(${JSON.stringify(png)}).isTrashed()`), false, 'the original file is untouched');
-
-  const byLink = rt.callFromClient('extractTextFromFile', `https://drive.google.com/file/d/${pdf}/view?usp=sharing`, { dataType: 'general' });
-  assert.equal(byLink.text, 'Dear Sam');
-  assert.equal(rt.callFromClient('extractTextFromFile', `https://drive.google.com/open?id=${pdf}`, {}).success, true);
-  assert.deepEqual(rowsOfHistory(rt).map(h => h.operation), ['EXTRACT', 'EXTRACT', 'EXTRACT']);
+  assert.equal(rt.callFromClient('extractTextFromFile', pdf, { dataType: 'general' }).text, 'Dear Sam');
+  assert.deepEqual(rowsOfHistory(rt).map(h => h.operation), ['EXTRACT', 'EXTRACT']);
 });
 
-function rowsOfHistory(rt) {
-  return rt.callFromClient('getOCRHistory').history;
-}
-
-test('Drive file: friendly errors for a wrong ID, a folder ID, other file types, big and empty files', () => {
-  const { rt, calls } = runtime({});
-  const folder = addDriveFolder(rt, 'Scans');
+test('Drive file: a file OCRExtract cannot open gets a friendly message, as do pasted links, other types, big and empty files', () => {
+  const { rt, calls } = runtime({ 'secret.png': 'never read' });
+  const notPicked = addDriveFile(rt, 'secret.png');
   const doc = addDriveFile(rt, 'notes.txt', 'text/plain', 'hello');
   const big = addDriveFile(rt, 'huge.pdf', 'application/pdf', 'x'.repeat(10 * 1024 * 1024 + 1));
   const empty = addDriveFile(rt, 'empty.png', 'image/png', '');
+  const corporate = addDriveFile(rt, 'corporate-rate-card.txt', 'text/plain', 'x');
+  const quota = addDriveFile(rt, 'Q3 quota.png', 'image/png', '');
+  refuseAccess(rt, notPicked, '0123456789abcdefghijklmnop');
+  rt.eval(`(function () {
+    var next = DriveApp.getFileById;
+    DriveApp.getFileById = function (id) {
+      if (String(id) === 'busyFile0123456789') throw new Error('User rate limit exceeded.');
+      return next(id);
+    };
+  })()`);
   const error = ref => rt.callFromClient('extractTextFromFile', ref, {}).error;
-  assert.match(error(''), /Enter the ID or the link/);
-  assert.match(error('not an id!'), /Enter the ID or the link/);
-  assert.match(error('0123456789abcdefghijklmnop'), /No file with this ID was found, or you do not have access/);
-  assert.match(error(folder), /No file with this ID was found/, 'DriveApp.getFileById refuses a folder ID');
-  assert.match(error(doc), /"notes.txt" is not a JPEG, PNG, GIF or PDF file/);
+  assert.equal(error('busyFile0123456789'), 'Google Drive is busy (User rate limit exceeded.). Wait a minute and try again.', 'explained once');
+  assert.equal(error(quota), '"Q3 quota.png" is empty.', 'a quoted file name is not mistaken for a Drive quota error');
+  assert.equal(error(notPicked), NO_ACCESS);
+  assert.equal(error('0123456789abcdefghijklmnop'), NO_ACCESS);
+  assert.match(error(''), /^Pick an image or PDF from Google Drive first\.$/);
+  assert.match(error(`https://drive.google.com/file/d/${doc}/view`), /is not a Google Drive file ID\. Use Pick files to choose the file\./, 'pasted links are not accepted');
+  assert.match(error(doc), /^"notes.txt" is not a JPEG, PNG, GIF or PDF file/);
+  assert.match(error(corporate), /^"corporate-rate-card.txt" is not a JPEG/, 'a file name is not mistaken for a Drive quota error');
   assert.match(error(big), /"huge.pdf" is larger than 10 MB/);
   assert.match(error(empty), /"empty.png" is empty/);
+  const bulk = rt.callFromClient('bulkExtractText', [notPicked, doc], {});
+  assert.deepEqual(plain(bulk.failedFiles), [{ fileId: notPicked, error: NO_ACCESS }, { fileId: doc, error: '"notes.txt" is not a JPEG, PNG, GIF or PDF file. Google\'s OCR only reads those formats.' }]);
   assert.equal(calls.created.length, 0, 'nothing was converted');
 });
 
 test('Drive file: the legacy Drive API v2 shape is handled, and a project without the Drive service gets an explanation', () => {
-  const { rt, calls } = runtime({});
+  const { rt } = runtime({});
   rt.context.Drive = undefined;
   const png = addDriveFile(rt, 'scan.png');
   assert.match(rt.callFromClient('extractTextFromFile', png, {}).error, /Drive advanced service is not enabled for this script project/);
@@ -268,27 +309,21 @@ test('Drive file: the legacy Drive API v2 shape is handled, and a project withou
 
   const v2 = runtime({ 'scan.png': 'Hello v2' });
   const id = addDriveFile(v2.rt, 'scan.png');
-  installFakeOcrV2(v2);
+  const calls2 = installFakeOcr(v2.rt, { 'scan.png': 'Hello v2' }, { version: 'v2' });
   const result = v2.rt.callFromClient('extractTextFromFile', id, { language: 'es' });
   assert.equal(result.success, true, result.error);
-  assert.deepEqual(v2.calls2.created[0].options, { ocr: true, ocrLanguage: 'es', convert: true });
-  assert.equal(v2.calls2.created[0].name, 'OCR - scan');
-  assert.deepEqual(v2.calls2.trashed.map(t => t.id), ['ocr-doc-1']);
-  void calls;
+  assert.deepEqual(calls2.created[0].options, { ocr: true, ocrLanguage: 'es', convert: true });
+  assert.equal(calls2.created[0].name, 'OCR - scan');
+  assert.deepEqual(calls2.trashed.map(t => t.id), ['ocr-doc-1']);
 });
 
-function installFakeOcrV2(context) {
-  context.calls2 = installFakeOcr(context.rt, { 'scan.png': 'Hello v2' }, { version: 'v2' });
-}
-
-test('Drive bulk: IDs or links, duplicates removed, failures listed, results saved, one history entry', () => {
+test('Drive bulk: picked IDs, duplicates removed, failures listed, results saved, capped at the per-run limit, one history entry', () => {
   const { rt } = runtime({ 'a.png': 'Alpha text', 'b.pdf': 'Beta text', 'c.png': 'Gamma text' });
   const a = addDriveFile(rt, 'a.png');
   const b = addDriveFile(rt, 'b.pdf', 'application/pdf');
   const c = addDriveFile(rt, 'c.png');
   const text = addDriveFile(rt, 'x.txt', 'text/plain', 'plain');
-  const refs = `${a}\nhttps://drive.google.com/file/d/${b}/view\n${a}, ${text}\n${c}`;
-  const result = rt.callFromClient('bulkExtractText', refs, { writeToSheet: true, dataType: 'general', maxFiles: 10 });
+  const result = rt.callFromClient('bulkExtractText', [a, b, a, text, c], { writeToSheet: true, dataType: 'general', maxFiles: 10 });
   assert.equal(result.success, true, result.error);
   assert.deepEqual([result.totalProcessed, result.totalFailed, result.stoppedEarly, result.notProcessed], [3, 1, false, 0]);
   assert.deepEqual(result.processedFiles.map(f => [f.fileName, f.characters]), [['a.png', 10], ['b.pdf', 9], ['c.png', 10]]);
@@ -299,12 +334,15 @@ test('Drive bulk: IDs or links, duplicates removed, failures listed, results sav
   assert.equal(history.length, 1);
   assert.match(history[0].summary, /3 of 4 Drive files/);
   assert.equal(history[0].operation, 'BULK');
-  assert.equal(rt.state.emails.length, 0);
 
-  assert.match(rt.callFromClient('bulkExtractText', '', {}).error, /Enter at least one file ID or link/);
-  assert.match(rt.callFromClient('bulkExtractText', `${a}\nhello world`, {}).error, /"hello world" is not a Google Drive file ID or link/);
+  assert.match(rt.callFromClient('bulkExtractText', [], {}).error, /Pick at least one image or PDF from Google Drive/);
+  assert.match(rt.callFromClient('bulkExtractText', `${a}\n${b}`, {}).error, /Pick at least one image or PDF/, 'IDs typed as text are not accepted');
+  assert.match(rt.callFromClient('bulkExtractText', [a, 'hello world'], {}).error, /"hello world" is not a Google Drive file ID/);
   const limited = rt.callFromClient('bulkExtractText', [a, b, c], { maxFiles: 2 });
   assert.deepEqual([limited.totalProcessed, limited.notProcessed], [2, 1]);
+  assert.equal(rt.callFromClient('saveOCRExtractSettings', { maxFilesPerBatch: 2, defaultSheetName: 'OCR_Results', defaultDataType: 'general' }).success, true);
+  const capped = rt.callFromClient('bulkExtractText', [a, b, c], { maxFiles: 50 });
+  assert.deepEqual([capped.totalProcessed, capped.notProcessed], [2, 1], 'the browser cannot raise the per-run limit');
 });
 
 test('Drive bulk: structured types go to their own sheet, and a run stops cleanly before the time limit', () => {
@@ -318,66 +356,119 @@ test('Drive bulk: structured types go to their own sheet, and a run stops cleanl
   assert.match(rowsOfHistory(rt)[0].summary, /1 of 1 Drive files, stopped early/);
 });
 
-test('Drive folder: the supported files directly inside it are processed in name order, up to the limit', () => {
-  const { rt } = runtime({ 'b-receipt.png': RECEIPT, 'a-receipt.pdf': RECEIPT.replace('8.37', '9.99'), 'c-receipt.jpg': RECEIPT.replace('8.37', '1.23') });
-  const folder = addDriveFolder(rt, 'Receipts 2026');
-  addDriveFile(rt, 'b-receipt.png', 'image/png', 'bytes', folder);
-  addDriveFile(rt, 'a-receipt.pdf', 'application/pdf', 'bytes', folder);
-  addDriveFile(rt, 'c-receipt.jpg', 'image/jpeg', 'bytes', folder);
-  addDriveFile(rt, 'readme.txt', 'text/plain', 'ignore me', folder);
-  const subfolder = rt.eval(`DriveApp.getFolderById(${JSON.stringify(folder)}).createFolder('old').getId()`);
-  addDriveFile(rt, 'deep.png', 'image/png', 'bytes', subfolder);
-  const trashed = addDriveFile(rt, 'deleted.png', 'image/png', 'bytes', folder);
-  rt.eval(`DriveApp.getFileById(${JSON.stringify(trashed)}).setTrashed(true)`);
+test('getPickerConfig: a clear error until both script properties are set, then the token, key and app ID; the token is never logged or stored', () => {
+  const { rt } = runtime({ 'scan.png': 'Picked text' });
+  assert.throws(() => rt.callFromClient('getPickerConfig'), { message: NOT_SET_UP });
+  rt.state.properties.script.set('PICKER_API_KEY', 'test-picker-key');
+  assert.throws(() => rt.callFromClient('getPickerConfig'), { message: NOT_SET_UP }, 'the app ID is missing');
+  rt.state.properties.script.delete('PICKER_API_KEY');
+  rt.state.properties.script.set('PICKER_APP_ID', '123456789012');
+  assert.throws(() => rt.callFromClient('getPickerConfig'), { message: NOT_SET_UP }, 'the API key is missing');
+  rt.state.properties.script.set('PICKER_API_KEY', '  test-picker-key  ');
+  assert.deepEqual(rt.callFromClient('getPickerConfig'), { token: 'mock-oauth-token', apiKey: 'test-picker-key', appId: '123456789012' });
 
-  const result = rt.callFromClient('processDriveFolder', `https://drive.google.com/drive/folders/${folder}?usp=sharing`, { writeToSheet: true, dataType: 'receipt', maxFiles: 2 });
-  assert.equal(result.success, true, result.error);
-  assert.deepEqual([result.folderName, result.totalFilesInFolder, result.moreFilesInFolder, result.totalProcessed, result.notProcessed], ['Receipts 2026', 3, false, 2, 1]);
-  assert.deepEqual(result.processedFiles.map(f => f.fileName), ['a-receipt.pdf', 'b-receipt.png'], 'name order; subfolders, other types and trashed files are left out');
-  assert.deepEqual(rt.values('OCR_Receipts').slice(1).map(r => [r[0], r[4]]), [['a-receipt.pdf', '9.99'], ['b-receipt.png', '8.37']]);
-  assert.match(rowsOfHistory(rt)[0].summary, /Receipts 2026: 2 of 3 files/);
-  assert.equal(rowsOfHistory(rt)[0].operation, 'FOLDER');
-
-  const capped = (() => { rt.eval('OCR_LIMITS.maxFolderScan = 2'); return rt.callFromClient('processDriveFolder', folder, { maxFiles: 50 }); })();
-  assert.deepEqual([capped.totalFilesInFolder, capped.moreFilesInFolder], [2, true], 'a huge folder is only scanned up to a limit');
+  // a whole round (open the picker, pick, collect, extract and save) leaves the token nowhere
+  const cachePuts = recordCachePuts(rt);
+  const id = addDriveFile(rt, 'scan.png');
+  const { requestId } = rt.callFromClient('showFilePicker', 'single');
+  rt.callFromClient('getPickerConfig');
+  rt.callFromClient('savePickedFiles', requestId, 'single', [{ id, name: 'scan.png', mimeType: 'image/png', url: '' }]);
+  assert.equal(rt.callFromClient('getPickedFiles', requestId).files[0].id, id);
+  assert.equal(rt.callFromClient('extractTextFromFile', id, { writeToSheet: true }).saved.sheetName, 'OCR_Results');
+  const everywhere = JSON.stringify([
+    rt.state.logs,
+    [...rt.state.properties.script, ...rt.state.properties.user, ...rt.state.properties.document],
+    rt.sheetNames().map(name => rt.values(name)),
+    cachePuts(),
+    rt.state.ui.map(ui => ui.html),
+  ]);
+  assert.match(everywhere, /Picked text/, 'the round really ran');
+  assert.match(everywhere, /OCR_pick_/, 'the picked files went through the cache');
+  assert.doesNotMatch(everywhere, /mock-oauth-token/);
 });
 
-test('Drive folder: friendly errors for a wrong folder, an empty folder, and a file instead of a folder', () => {
-  const { rt } = runtime({});
-  const empty = addDriveFolder(rt, 'Empty');
-  const only = addDriveFolder(rt, 'Docs only');
-  addDriveFile(rt, 'notes.txt', 'text/plain', 'x', only);
-  const file = addDriveFile(rt, 'scan.png');
-  assert.match(rt.callFromClient('processDriveFolder', '', {}).error, /Enter the ID or the link of a Google Drive folder/);
-  assert.match(rt.callFromClient('processDriveFolder', '0123456789abcdefghijklmnop', {}).error, /No folder with this ID was found/);
-  assert.match(rt.callFromClient('processDriveFolder', file, {}).error, /No folder with this ID was found/);
-  assert.match(rt.callFromClient('processDriveFolder', empty, {}).error, /No supported files found in the folder/);
-  assert.match(rt.callFromClient('processDriveFolder', only, {}).error, /No supported files found in the folder/);
+test('Pick files: the picker dialog opens with its mode and size, and the picked files reach the sidebar once through the user cache', () => {
+  const { rt } = runtime();
+  const scan = addDriveFile(rt, 'scan.png', 'image/png', 'PNG');
+  const single = rt.callFromClient('showFilePicker', 'single');
+  assert.match(single.requestId, /^[0-9a-f-]{36}$/i);
+  assert.equal(single.maxFiles, 1);
+  const dialog = rt.lastUi();
+  assert.deepEqual([dialog.type, dialog.file, dialog.title, dialog.width, dialog.height], ['modal', 'Picker', 'Pick an image or PDF', 600, 425]);
+  assert.match(dialog.html, new RegExp(`data-mode="single" data-request-id="${single.requestId}" data-max-files="1" data-dialog-width="600" data-dialog-height="425"`));
+  assert.match(dialog.html, /<script src="https:\/\/apis\.google\.com\/js\/api\.js" onload="onApiLoad\(\)" onerror="onApiLoadError\(\)">/);
+  assert.doesNotMatch(dialog.html, /<\?/);
+
+  assert.deepEqual(rt.callFromClient('getPickedFiles', single.requestId), { status: 'waiting' });
+  const saved = rt.callFromClient('savePickedFiles', single.requestId, 'single', [{ id: scan, name: 'scan.png', mimeType: 'image/png', url: 'https://drive.google.com/file/d/x/view' }]);
+  assert.deepEqual(saved, { success: true, accepted: 1, problems: 0 });
+  assert.deepEqual(rt.callFromClient('getPickedFiles', single.requestId), { status: 'picked', files: [{ id: scan, name: 'scan.png', mimeType: 'image/png', size: 3, url: `https://drive.google.com/file/d/${scan}/view` }], problems: [] });
+  assert.deepEqual(rt.callFromClient('getPickedFiles', single.requestId), { status: 'waiting' }, 'handed over only once');
+
+  assert.equal(rt.callFromClient('saveOCRExtractSettings', { maxFilesPerBatch: 4, defaultSheetName: 'OCR_Results', defaultDataType: 'general' }).success, true);
+  const bulk = rt.callFromClient('showFilePicker', 'bulk');
+  assert.equal(bulk.maxFiles, 4);
+  assert.notEqual(bulk.requestId, single.requestId);
+  assert.equal(rt.lastUi().title, 'Pick images and PDFs (up to 4)');
+  assert.match(rt.lastUi().html, /data-mode="bulk" [^>]*data-max-files="4"/);
+  assert.deepEqual(rt.callFromClient('cancelFilePicker', bulk.requestId), { success: true });
+  assert.deepEqual(rt.callFromClient('getPickedFiles', bulk.requestId), { status: 'cancelled' });
+  for (const bad of ['', 'short', '../../etc/passwd', 'OCR_settings', null]) {
+    assert.throws(() => rt.callFromClient('getPickedFiles', bad), /This file picker is no longer valid/);
+  }
+  assert.equal(rt.state.properties.document.get('OCR_history'), undefined, 'picking is not an OCR operation');
 });
 
-test('Drive lists: images and PDFs that are not in the trash, newest first; folders by name with the name escaped', () => {
-  const { rt } = runtime({});
-  const a = addDriveFile(rt, 'old.png', 'image/png', 'bytes');
-  const b = addDriveFile(rt, 'new.pdf', 'application/pdf', 'bytes');
-  addDriveFile(rt, 'notes.txt', 'text/plain', 'x');
-  const gone = addDriveFile(rt, 'gone.png', 'image/png', 'x');
-  rt.eval(`DriveApp.getFileById(${JSON.stringify(gone)}).setTrashed(true)`);
-  rt.eval(`(function () { var r = DriveApp.getFileById(${JSON.stringify(b)}); r.setDescription('x'); })()`);
-  const files = rt.callFromClient('getDriveOCRFiles', 100);
-  assert.notEqual(files, null, 'plain data: no Date objects reach google.script.run');
-  assert.equal(files.success, true);
-  assert.deepEqual(files.files.map(f => f.name).sort(), ['new.pdf', 'old.png']);
-  assert.ok(files.files.every(f => typeof f.lastModified === 'string' && typeof f.size === 'number'));
-  assert.equal(rt.callFromClient('getDriveOCRFiles', 1).files.length, 1);
-  void a;
+test('Pick files: picked files are checked again on the server (valid IDs only, at most the per-run limit, name and type read from Drive)', () => {
+  const { rt } = runtime();
+  const types = { 'r1.png': 'image/png', 'r2.jpg': 'image/jpeg', 'r3.pdf': 'application/pdf', 'r4.gif': 'image/gif' };
+  const ids = Object.entries(types).map(([name, type]) => addDriveFile(rt, name, type, 'bytes'));
+  const notes = addDriveFile(rt, 'notes.txt', 'text/plain', 'text');
+  const gone = addDriveFile(rt, 'gone.png');
+  refuseAccess(rt, gone);
+  const { requestId } = rt.callFromClient('showFilePicker', 'bulk');
+  const pick = (files, mode = 'bulk') => rt.callFromClient('savePickedFiles', requestId, mode, files);
+  const doc = (id, extra = {}) => ({ id, name: 'name from the browser.png', mimeType: 'image/png', url: 'https://example.com/elsewhere', ...extra });
 
-  addDriveFolder(rt, 'Receipts');
-  addDriveFolder(rt, "Bob's scans");
-  rt.eval('globalThis.__queries = []; (function () { var real = DriveApp.searchFolders.bind(DriveApp); DriveApp.searchFolders = function (q) { globalThis.__queries.push(q); return real(q); }; })()');
-  const all = rt.callFromClient('getDriveFolders', '', 100);
-  assert.deepEqual([all.success, all.folders.map(f => f.name), all.truncated], [true, ['Bob\'s scans', 'Receipts'], false]);
-  const found = rt.callFromClient('getDriveFolders', "Bob's", 100);
-  assert.equal(found.success, true);
-  assert.deepEqual(plain(rt.eval('globalThis.__queries')), ["title contains 'Bob\\'s' and trashed = false"]);
-  assert.equal(rt.callFromClient('getDriveFolders', '', 1).truncated, true);
+  // A malformed ID rejects the whole pick, and nothing is kept.
+  for (const bad of ['short', '../etc/passwd', 'abc def ghij kl', '<img src=x onerror=alert(1)>', 42, null]) {
+    assert.throws(() => pick([doc(ids[0]), doc(bad)]), /The file picker sent an invalid file ID/, String(bad));
+  }
+  assert.throws(() => pick([]), /No file was picked/);
+  assert.throws(() => pick('not a list'), /No file was picked/);
+  assert.throws(() => rt.callFromClient('savePickedFiles', 'not-a-request!', 'bulk', [doc(ids[0])]), /no longer valid/);
+  assert.deepEqual(rt.callFromClient('getPickedFiles', requestId), { status: 'waiting' });
+
+  // Name, type, size and link come from Drive; the type the browser claims is ignored.
+  assert.deepEqual(pick([doc(ids[0]), doc(notes), doc(ids[0]), doc(gone), doc(ids[2], { mimeType: 'text/plain' })]), { success: true, accepted: 2, problems: 2 });
+  const handed = rt.callFromClient('getPickedFiles', requestId);
+  assert.deepEqual(handed.files.map(f => [f.name, f.mimeType, f.url]), [['r1.png', 'image/png', `https://drive.google.com/file/d/${ids[0]}/view`], ['r3.pdf', 'application/pdf', `https://drive.google.com/file/d/${ids[2]}/view`]]);
+  assert.deepEqual(handed.problems, [
+    '"notes.txt" is not a JPEG, PNG, GIF or PDF file. Google\'s OCR only reads those formats.',
+    'OCRExtract could not open a file you picked. Pick it again; if this happens for every file, the add-on\'s publisher needs to check the PICKER_APP_ID script property (see PUBLISHING.md).',
+  ]);
+
+  // Too many: capped at Max Files per Batch for a bulk pick, and at one file for a single pick.
+  assert.equal(rt.callFromClient('saveOCRExtractSettings', { maxFilesPerBatch: 3, defaultSheetName: 'OCR_Results', defaultDataType: 'general' }).success, true);
+  assert.deepEqual(pick(ids.map(id => doc(id))), { success: true, accepted: 3, problems: 1 });
+  const capped = rt.callFromClient('getPickedFiles', requestId);
+  assert.deepEqual(capped.files.map(f => f.name), ['r1.png', 'r2.jpg', 'r3.pdf']);
+  assert.deepEqual(capped.problems, ['You picked 4 files; OCRExtract reads at most 3 per run, so only the first 3 were kept. Change the limit in Settings (up to 20).']);
+  pick(ids.map(id => doc(id)), 'single');
+  assert.deepEqual(plain(rt.callFromClient('getPickedFiles', requestId)), { status: 'picked', files: [{ id: ids[0], name: 'r1.png', mimeType: 'image/png', size: 5, url: `https://drive.google.com/file/d/${ids[0]}/view` }], problems: ['Only the first picked file is used.'] });
+});
+
+test('only drive.file: no whole-Drive call is left in src/, and the OCR conversion keeps the Drive advanced service', () => {
+  const wholeDrive = /getRootFolder|\.getFiles\s*\(|\.getFolders\s*\(|searchFiles|searchFolders|getFilesByName|getFilesByType|getFoldersByName|getFolderById|getTrashedFiles|continueFileIterator|continueFolderIterator|Drive\.\w+\.list\b/;
+  const files = fs.readdirSync(SRC).filter(f => /\.(gs|js|html)$/.test(f));
+  assert.ok(files.includes('Code.gs') && files.includes('Picker.html'));
+  for (const f of files) assert.doesNotMatch(fs.readFileSync(path.join(SRC, f), 'utf8'), wholeDrive, f);
+  const manifest = JSON.parse(fs.readFileSync(path.join(SRC, 'appsscript.json'), 'utf8'));
+  assert.deepEqual(manifest.oauthScopes, [
+    'https://www.googleapis.com/auth/spreadsheets.currentonly',
+    'https://www.googleapis.com/auth/script.container.ui',
+    'https://www.googleapis.com/auth/drive.file',
+    'https://www.googleapis.com/auth/documents',
+  ]);
+  assert.deepEqual(manifest.dependencies.enabledAdvancedServices, [{ userSymbol: 'Drive', serviceId: 'drive', version: 'v3' }]);
 });

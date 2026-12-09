@@ -1,7 +1,7 @@
 {
   "name": "ocrextract",
   "displayName": "OCRExtract",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Extract text from images and PDFs with Google Drive's OCR into Google Sheets, with invoice, receipt and business card fields and tables.",
   "license": "MIT",
@@ -15,7 +15,7 @@
     "url": "https://github.com/Primus-Izzy/OCRExtract/issues"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "check": "node tools/check-addon.mjs src",

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OCRExtract - Pick files from Google Drive</title>
+    <?!= include('Styles'); ?>
+</head>
+<body data-mode="<?= mode ?>" data-request-id="<?= requestId ?>" data-max-files="<?= maxFiles ?>" data-dialog-width="<?= dialogWidth ?>" data-dialog-height="<?= dialogHeight ?>">
+    <div class="container picker-page">
+        <div id="picker-status" class="info" role="status" aria-live="polite">Opening Google's file picker...</div>
+        <p class="help-text" id="picker-hint"></p>
+        <div class="picker-actions">
+            <button type="button" class="btn btn-primary hidden" id="picker-reopen-btn" onclick="openPicker()">Open the picker again</button>
+            <button type="button" class="btn btn-secondary" id="picker-close-btn" onclick="closePicker()">Close</button>
+        </div>
+    </div>
+
+    <script>
+        // Google's file picker for OCRExtract. The dialog gets the user's token, the API key and the
+        // app ID from getPickerConfig(), shows the picker and hands the picked files to
+        // savePickedFiles(); the sidebar collects them from the server. Messages are set with
+        // textContent only, and the token is kept in memory, never written to the page or logged.
+        const PICKER_TYPES = 'image/jpeg,image/png,image/gif,application/pdf';
+        const pageData = document.body.dataset;
+        const pickMode = pageData.mode === 'bulk' ? 'bulk' : 'single';
+        const requestId = pageData.requestId || '';
+        const maxFiles = Math.max(1, Number(pageData.maxFiles) || 1);
+        // As in Google's Apps Script sample, the picker fills the dialog minus 2 pixels for the border.
+        const dialogSize = { width: Number(pageData.dialogWidth) || 600, height: Number(pageData.dialogHeight) || 425 };
+        let pickerConfig = null;
+        let pickerReady = false;
+        let handedOver = false;
+
+        function showStatus(message, type) {
+            const box = document.getElementById('picker-status');
+            box.className = type;
+            box.textContent = message;
+        }
+
+        function showError(error) {
+            showStatus((error && error.message) || String(error), 'error');
+            document.getElementById('picker-reopen-btn').classList.toggle('hidden', !(pickerConfig && pickerReady));
+        }
+
+        /** api.js has loaded: get the token, key and app ID from the server, then load the picker. */
+        function onApiLoad() {
+            google.script.run.withSuccessHandler(onPickerConfig).withFailureHandler(showError).getPickerConfig();
+        }
+
+        function onApiLoadError() {
+            showError(new Error('Google\'s file picker could not be loaded. Check your internet connection (and any browser extension that blocks apis.google.com), then close this window and try again.'));
+        }
+
+        function onPickerConfig(config) {
+            pickerConfig = config;
+            gapi.load('picker', {
+                callback: onPickerLoaded,
+                onerror: function() {
+                    showError(new Error('Google\'s file picker could not be loaded. Close this window and try again.'));
+                },
+                timeout: 20000,
+                ontimeout: function() {
+                    showError(new Error('Google\'s file picker took too long to load. Close this window and try again.'));
+                }
+            });
+        }
+
+        function onPickerLoaded() {
+            pickerReady = true;
+            openPicker();
+        }
+
+        function openPicker() {
+            if (!pickerConfig || !pickerReady) return;
+            document.getElementById('picker-reopen-btn').classList.add('hidden');
+            showStatus(pickMode === 'bulk' ? 'Pick up to ' + maxFiles + ' images or PDFs in the picker.' : 'Pick an image or PDF in the picker.', 'info');
+            const view = new google.picker.DocsView(google.picker.ViewId.DOCS)
+                .setMimeTypes(PICKER_TYPES)
+                .setIncludeFolders(true)
+                .setSelectFolderEnabled(false)
+                .setMode(google.picker.DocsViewMode.LIST);
+            // As in Google's sample: no navigation pane (there is one view) and no title bar (the dialog has one).
+            let builder = new google.picker.PickerBuilder()
+                .addView(view)
+                .enableFeature(google.picker.Feature.NAV_HIDDEN)
+                .hideTitleBar()
+                .setOAuthToken(pickerConfig.token)
+                .setDeveloperKey(pickerConfig.apiKey)
+                .setAppId(pickerConfig.appId)
+                .setOrigin(google.script.host.origin)
+                .setSize(dialogSize.width - 2, dialogSize.height - 2)
+                .setCallback(onPicked);
+            if (pickMode === 'bulk') builder = builder.enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setMaxItems(maxFiles);
+            builder.build().setVisible(true);
+        }
+
+        /** Picker callback: hands the picked files (ID, name, type and link only) to the server. */
+        function onPicked(data) {
+            const action = data[google.picker.Response.ACTION];
+            if (action === google.picker.Action.PICKED) {
+                const files = (data[google.picker.Response.DOCUMENTS] || []).map(function(doc) {
+                    return {
+                        id: doc[google.picker.Document.ID],
+                        name: doc[google.picker.Document.NAME],
+                        mimeType: doc[google.picker.Document.MIME_TYPE],
+                        url: doc[google.picker.Document.URL]
+                    };
+                });
+                showStatus('Checking ' + (files.length === 1 ? '1 file' : files.length + ' files') + '...', 'info');
+                google.script.run
+                    .withSuccessHandler(function() {
+                        handedOver = true;
+                        google.script.host.close();
+                    })
+                    .withFailureHandler(showError)
+                    .savePickedFiles(requestId, pickMode, files);
+            } else if (action === google.picker.Action.CANCEL) {
+                closePicker();
+            }
+        }
+
+        /** Closes the dialog, telling the server first so that the sidebar stops waiting. */
+        function closePicker() {
+            if (handedOver) {
+                google.script.host.close();
+                return;
+            }
+            const close = function() {
+                google.script.host.close();
+            };
+            google.script.run.withSuccessHandler(close).withFailureHandler(close).cancelFilePicker(requestId);
+        }
+
+        document.getElementById('picker-hint').textContent = pickMode === 'bulk'
+            ? 'Select up to ' + maxFiles + ' files: Shift-click for a range, Ctrl-click (Cmd-click on a Mac) to add files. For the files in a Drive folder, open the folder and select them; a folder itself cannot be picked.'
+            : 'Select one JPEG, PNG, GIF or PDF file, up to 10 MB.';
+    </script>
+    <script src="https://apis.google.com/js/api.js" onload="onApiLoad()" onerror="onApiLoadError()"></script>
+</body>
+</html>

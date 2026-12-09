@@ -11,16 +11,16 @@
     <h2>Extract text from one file</h2>
     <ol>
       <li>Open <b>Extensions &gt; OCRExtract &gt; Extract from Single File</b>.</li>
-      <li>Choose where the file is: <b>On my computer</b> (pick a JPEG, PNG, GIF or PDF file, up to 10 MB) or <b>In my Google Drive</b> (paste the file's ID or link, or click <b>Browse my Drive images and PDFs</b> and pick it). Optionally pick the text language; automatic detection works for most documents.</li>
+      <li>Choose where the file is: <b>On my computer</b> (choose a JPEG, PNG, GIF or PDF file, up to 10 MB) or <b>In my Google Drive</b> (click <b>Pick file from Drive</b> and choose the file in Google's file picker). Optionally pick the text language; automatic detection works for most documents.</li>
       <li>Click <b>Extract Text</b>. Google Drive's OCR reads the text, usually within a few seconds (longer for PDFs).</li>
       <li>Click <b>Save to Sheet</b> to add a row to the results sheet (<b>OCR_Results</b> by default): file name, text, number of characters, date and, if kept, a link to the Google Doc.</li>
     </ol>
 
     <h2>Many files at once</h2>
-    <p>On the <b>Bulk Process</b> tab, select several files at once, or list Drive files (links or IDs, one per line, or pick them from the Drive list). Choose the document type: general text goes to the results sheet, invoices, receipts and business cards go to their own sheets with one column per field, and tables each get a new sheet. Click <b>Process All Files</b>; uploaded files are read one after another and the progress bar shows which file is being processed. Drive files are read by Google in one run (keep the sidebar open) that stops cleanly before the six-minute limit and says how many files were left. Files that are too large or of another type are skipped and listed.</p>
+    <p>On the <b>Bulk Process</b> tab, select several files from your computer at once, or choose <b>In my Google Drive</b>, click <b>Pick files from Drive</b> and select the files in the picker: Shift-click for a range, Ctrl-click (Cmd-click on a Mac) to add single files, up to the <b>Max Files per Batch</b> setting (10 unless you change it, 20 at most). Choose the document type: general text goes to the results sheet, invoices, receipts and business cards go to their own sheets with one column per field, and tables each get a new sheet. Click <b>Process All Files</b>; uploaded files are read one after another and the progress bar shows which file is being processed. Drive files are read by Google in one run (keep the sidebar open) that stops cleanly before the six-minute limit and says how many files were left. Files that are too large or of another type are skipped and listed.</p>
 
-    <h2>A whole Drive folder</h2>
-    <p>On the <b>Drive Folder</b> tab, paste a folder link or ID, or search your folders by name and pick one. OCRExtract reads the images and PDFs directly inside that folder (not its subfolders), up to the number you set (50 at most), and saves them the same way as a bulk run.</p>
+    <h2>Files in a Drive folder</h2>
+    <p>Click <b>Pick files from Drive</b>, open the folder in the picker and select its files (Shift-click selects a range). A folder itself cannot be picked: picking a folder would not let OCRExtract read the files inside it.</p>
 
     <h2>Invoices, receipts, business cards and tables</h2>
     <p>On the <b>Structured</b> tab, pick the type and a file. OCRExtract looks for typical labels in the recognized text:</p>
@@ -33,8 +33,8 @@
     </table>
     <p>The detection is a best effort: always check the values. Amounts and dates are saved as recognized, as text.</p>
 
-    <h2>Why OCRExtract asks for access to your Drive</h2>
-    <p>Reading images and PDFs that are already in your Google Drive, in any folder, needs permission to read your Drive files (Google calls this a restricted permission). OCRExtract uses it only for the files and folders you name or pick, and to create and trash the temporary Google Doc that holds the recognized text. Files you upload from your computer do not need it.</p>
+    <h2>What OCRExtract can open in your Drive</h2>
+    <p>OCRExtract only gets access to the files you pick in Google's file picker and to the files it creates itself (the temporary Google Docs that hold the recognized text). It cannot see, list or search the rest of your Drive, and a file link or ID typed somewhere else does not give it access: if OCRExtract says it can only read files you pick or upload, pick the file with <b>Pick file from Drive</b>. Files you upload from your computer are converted the same way; they do not need to be in your Drive first.</p>
 
     <h2>Tips and limits</h2>
     <ul>
@@ -42,10 +42,11 @@
       <li><b>Clean up</b> trims spaces, normalizes line breaks and removes runs of blank lines; it never changes words or numbers.</li>
       <li>A cell holds up to 50,000 characters, so longer text is shortened in the sheet. Tick <b>Keep the converted Google Doc</b> to keep the full text as a document in your Drive.</li>
       <li>Text that starts with <code>=</code>, <code>+</code>, <code>-</code> or <code>@</code> is stored as text, never as a formula.</li>
+      <li>If the file picker says it is not set up yet, the add-on's publisher still has to finish its setup. Meanwhile you can upload files from your computer.</li>
     </ul>
 
     <h2>Privacy</h2>
-    <p>Your file is converted by Google Drive to a temporary Google Doc in your Drive, read, and moved to the trash (unless you choose to keep it). No data is sent to any service outside Google. The History tab keeps the last 30 operations (file and folder names and counts) in this spreadsheet.</p>
+    <p>Your file is converted by Google Drive to a temporary Google Doc in your Drive, read, and moved to the trash (unless you choose to keep it). Google's file picker is shown by Google: OCRExtract receives only the ID, name, type and link of the files you pick. No data is sent to any service outside Google. The History tab keeps the last 30 operations (file names and counts) in this spreadsheet.</p>
     <p>The extracted text is written into a sheet of this spreadsheet in full: anyone who can open the spreadsheet can read it. Do not save text from sensitive documents into a shared spreadsheet.</p>
 
     <div style="margin-top: 16px;">

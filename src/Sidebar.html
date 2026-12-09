@@ -17,7 +17,6 @@
         <div class="tabs" role="tablist">
             <button class="tab active" role="tab" data-tab="single" onclick="switchTab('single')">Single File</button>
             <button class="tab" role="tab" data-tab="bulk" onclick="switchTab('bulk')">Bulk Process</button>
-            <button class="tab" role="tab" data-tab="folder" onclick="switchTab('folder')">Drive Folder</button>
             <button class="tab" role="tab" data-tab="structured" onclick="switchTab('structured')">Structured</button>
             <button class="tab" role="tab" data-tab="history" onclick="switchTab('history')">History</button>
             <button class="tab" role="tab" data-tab="settings" onclick="switchTab('settings')">Settings</button>
@@ -31,7 +30,7 @@
                 <label class="form-label" for="single-source">Where is the file?</label>
                 <select class="form-select source-select" id="single-source" data-prefix="single">
                     <option value="upload">On my computer (upload)</option>
-                    <option value="drive">In my Google Drive</option>
+                    <option value="drive">In my Google Drive (pick it)</option>
                 </select>
             </div>
 
@@ -87,7 +86,7 @@
                 <label class="form-label" for="bulk-source">Where are the files?</label>
                 <select class="form-select source-select" id="bulk-source" data-prefix="bulk">
                     <option value="upload">On my computer (upload)</option>
-                    <option value="drive">In my Google Drive</option>
+                    <option value="drive">In my Google Drive (pick it)</option>
                 </select>
             </div>
 
@@ -148,74 +147,6 @@
             </div>
         </div>
 
-        <!-- Drive Folder Tab -->
-        <div id="folder-tab" class="tab-content">
-            <div class="form-group">
-                <label class="form-label" for="folder-ref">Folder ID or link from Google Drive:</label>
-                <input type="text" class="form-input" id="folder-ref" placeholder="Paste a Drive folder link or ID">
-                <div class="help-text">Reads the images and PDFs directly inside the folder (not its subfolders).</div>
-            </div>
-
-            <div class="form-group">
-                <label class="form-label" for="folder-search">Find a folder by name:</label>
-                <input type="text" class="form-input" id="folder-search" placeholder="Leave empty to list the first 100 folders">
-                <button type="button" class="btn btn-secondary btn-full" onclick="loadDriveFolders(this)" style="margin-top: 8px;">Browse Drive Folders</button>
-                <div class="file-list hidden" id="drive-folders-list" style="margin-top: 8px;"></div>
-                <div class="help-text" id="drive-folders-note"></div>
-            </div>
-
-            <div class="form-group">
-                <label class="form-label" for="folder-max-files">Max files to process:</label>
-                <input type="number" class="form-input" id="folder-max-files" value="25" min="1" max="50">
-            </div>
-
-            <div class="form-group">
-                <label class="form-label" for="folder-data-type">Document type:</label>
-                <select class="form-select" id="folder-data-type">
-                    <option value="general">General text (results sheet)</option>
-                    <option value="invoice">Invoices (OCR_Invoices sheet)</option>
-                    <option value="receipt">Receipts (OCR_Receipts sheet)</option>
-                    <option value="business_card">Business cards (OCR_Business_Cards sheet)</option>
-                    <option value="table">Tables (one new sheet per file)</option>
-                </select>
-            </div>
-
-            <div class="form-group">
-                <label class="form-label" for="folder-language">Text language:</label>
-                <select class="form-select language-select" id="folder-language"></select>
-            </div>
-
-            <div class="form-group">
-                <label class="check"><input type="checkbox" id="folder-clean-text" checked> Clean up spacing and blank lines</label>
-            </div>
-
-            <div class="form-group">
-                <label class="check"><input type="checkbox" id="folder-write-to-sheet" checked> Write the results to the sheet</label>
-            </div>
-
-            <div class="form-group">
-                <label class="check"><input type="checkbox" id="folder-keep-doc"> Keep the converted Google Docs in my Drive</label>
-            </div>
-
-            <div class="form-group">
-                <button class="btn btn-success btn-full" onclick="processFolder(this)" id="folder-process-btn">Process Folder</button>
-            </div>
-
-            <div id="folder-progress" class="hidden">
-                <div class="progress-container">
-                    <div class="progress-bar indeterminate"><div class="progress-fill"></div></div>
-                    <div class="progress-text">Google Drive is reading the files in the folder. Keep this sidebar open: this can take a few minutes.</div>
-                </div>
-            </div>
-
-            <div id="folder-result" class="hidden">
-                <div class="extraction-summary">
-                    <div class="summary-title">Folder Processing Complete</div>
-                    <div class="summary-stats" id="folder-summary-stats"></div>
-                </div>
-            </div>
-        </div>
-
         <!-- Structured Data Tab -->
         <div id="structured-tab" class="tab-content">
             <div class="form-group">
@@ -233,7 +164,7 @@
                 <label class="form-label" for="structured-source">Where is the file?</label>
                 <select class="form-select source-select" id="structured-source" data-prefix="structured">
                     <option value="upload">On my computer (upload)</option>
-                    <option value="drive">In my Google Drive</option>
+                    <option value="drive">In my Google Drive (pick it)</option>
                 </select>
             </div>
 
@@ -337,12 +268,20 @@
         const LANGUAGES = [['', 'Detect automatically'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['sv', 'Swedish'], ['da', 'Danish'], ['no', 'Norwegian'], ['fi', 'Finnish'], ['pl', 'Polish'], ['cs', 'Czech'], ['ro', 'Romanian'], ['hu', 'Hungarian'], ['el', 'Greek'], ['tr', 'Turkish'], ['ru', 'Russian'], ['uk', 'Ukrainian'], ['ar', 'Arabic'], ['he', 'Hebrew'], ['hi', 'Hindi'], ['id', 'Indonesian'], ['vi', 'Vietnamese'], ['th', 'Thai'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']];
         const TYPES = { 'image/jpeg': 'JPG', 'image/png': 'PNG', 'image/gif': 'GIF', 'application/pdf': 'PDF' };
         const MAX_BYTES = 10 * 1024 * 1024;
+        // FOLDER entries were written by version 1.1 (Process Drive Folder) and may still be in the history.
         const OPERATION_LABELS = { EXTRACT: 'Text extracted', BULK: 'Drive files processed', FOLDER: 'Drive folder processed' };
+        const PICK_POLL_MS = 1500;
+        const PICK_POLL_SLOW_MS = 5000; // after the first two minutes, ask the server less often
+        const PICK_SLOW_AFTER_MS = 2 * 60 * 1000;
+        const PICK_WAIT_MS = 15 * 60 * 1000;
         let settings = { maxFilesPerBatch: 10, cleanTextByDefault: true, autoWriteToSheet: true, defaultSheetName: 'OCR_Results', defaultDataType: 'general', ocrLanguage: '', keepDocument: false };
         let currentOCRResult = null;
         let structuredResult = null;
         let selectedDataType = 'invoice';
-        let driveFiles = [];
+        /** Files picked with Google's file picker, per tab ({id, name, mimeType, size, url}, read from Drive by the server). */
+        const picked = { single: [], bulk: [], structured: [] };
+        /** The picker dialog the sidebar is waiting for: {prefix, requestId, started, failures, timer}. */
+        let pickWait = null;
 
         function escapeHtml(value) {
             return String(value === null || value === undefined ? '' : value)
@@ -454,11 +393,11 @@
 
         // ---------- Single file ----------
 
-        /** Extracts one file, from the chosen source: an upload, or a file in Google Drive (ID or link). */
+        /** Extracts one file, from the chosen source: an upload, or a file picked in Google Drive. */
         async function runExtraction(prefix, options) {
             if (sourceValue(prefix) === 'drive') {
-                const reference = driveReference(prefix);
-                return reference ? runServer('extractTextFromFile', reference, options) : null;
+                const file = picked[prefix][0];
+                return file ? runServer('extractTextFromFile', file.id, options) : null;
             }
             const file = chosenFile(prefix + '-file');
             return file ? runServer('extractTextFromUpload', await readFile(file), options) : null;
@@ -614,24 +553,19 @@
             showMessage(ok.length + ' of ' + outcomes.length + ' files processed.', failed.length ? 'warning' : 'success');
         }
 
-        // ---------- Files in Google Drive ----------
+        // ---------- Files in Google Drive (Google's file picker) ----------
 
         function sourceValue(prefix) {
             return document.getElementById(prefix + '-source').value;
         }
 
-        /** The Drive file ID or link (or the list of them for bulk) typed or picked, or '' with a message. */
-        function driveReference(prefix) {
-            const value = document.getElementById(prefix + '-drive-ref').value.trim();
-            if (!value) {
-                showMessage(prefix === 'bulk' ? 'Enter at least one file ID or link, or pick files from the list.' : 'Enter a file ID or link, or pick a file from the list.', 'error');
-            }
-            return value;
-        }
-
         /** True when the chosen source has something to work on (otherwise a message is shown). */
         function hasInput(prefix) {
-            if (sourceValue(prefix) === 'drive') return !!driveReference(prefix);
+            if (sourceValue(prefix) === 'drive') {
+                if (picked[prefix].length) return true;
+                showMessage(prefix === 'bulk' ? 'Pick one or more images or PDFs from Google Drive first.' : 'Pick an image or PDF from Google Drive first.', 'error');
+                return false;
+            }
             const input = document.getElementById(prefix + '-file');
             if (!input.files || !input.files[0]) {
                 showMessage('Choose an image or PDF file first.', 'error');
@@ -650,78 +584,126 @@
             }
         }
 
-        /** Builds the "file in Google Drive" inputs of the Single, Bulk and Structured tabs. */
+        /** Builds the "file in Google Drive" part of the Single, Bulk and Structured tabs (static markup only). */
         function buildDriveSources() {
             document.querySelectorAll('.drive-source').forEach(function(box) {
                 const prefix = box.getAttribute('data-prefix');
                 const many = box.getAttribute('data-many') === 'yes';
                 box.innerHTML =
-                    '<label class="form-label" for="' + prefix + '-drive-ref">' + (many ? 'File IDs or links from Google Drive (one per line):' : 'File ID or link from Google Drive:') + '</label>' +
-                    (many
-                        ? '<textarea class="form-textarea form-input" id="' + prefix + '-drive-ref" rows="4" placeholder="Paste Drive links or file IDs, one per line"></textarea>'
-                        : '<input type="text" class="form-input" id="' + prefix + '-drive-ref" placeholder="Paste a Drive link or file ID">') +
-                    '<button type="button" class="btn btn-secondary btn-full" style="margin-top: 8px;" onclick="browseDriveFiles(\'' + prefix + '\', this)">Browse my Drive images and PDFs</button>' +
-                    '<div class="hidden" id="' + prefix + '-drive-browser" style="margin-top: 8px;">' +
-                    '<input type="search" class="form-input" id="' + prefix + '-drive-search" placeholder="Filter by name" aria-label="Filter Drive files by name" style="margin-bottom: 8px;">' +
-                    '<div class="file-list" id="' + prefix + '-drive-list"></div>' +
-                    '<div class="help-text" id="' + prefix + '-drive-note"></div></div>' +
-                    '<div class="help-text">Only JPEG, PNG, GIF and PDF files up to 10 MB. Files are read with your own Google account.</div>';
-                document.getElementById(prefix + '-drive-search').addEventListener('input', function() { renderDriveFiles(prefix); });
-                document.getElementById(prefix + '-drive-list').addEventListener('click', function(event) {
-                    const item = event.target.closest('.file-item[data-file-id]');
-                    if (item) pickDriveFile(prefix, many, item.getAttribute('data-file-id'));
-                });
+                    '<div class="form-label">' + (many ? 'Images or PDFs from Google Drive:' : 'Image or PDF from Google Drive:') + '</div>' +
+                    '<button type="button" class="btn btn-secondary btn-full" id="' + prefix + '-pick-btn" onclick="pickDriveFiles(\'' + prefix + '\')">' + (many ? 'Pick files from Drive' : 'Pick file from Drive') + '</button>' +
+                    '<button type="button" class="btn btn-secondary btn-full hidden" id="' + prefix + '-stop-btn" style="margin-top: 8px;" onclick="stopWaitingForPicker()">Stop waiting for the picker</button>' +
+                    '<div class="file-list hidden" id="' + prefix + '-picked-list" style="margin-top: 8px;"></div>' +
+                    '<div class="help-text">' + (many
+                        ? 'In the picker, select up to <span id="' + prefix + '-pick-limit">10</span> files: Shift-click for a range, Ctrl-click (Cmd-click on a Mac) to add files. For the files in a Drive folder, open the folder in the picker and select them. '
+                        : 'Choose the file in Google\'s file picker. ') +
+                    'OCRExtract can only read the files you pick here or upload: JPEG, PNG, GIF or PDF, up to 10 MB each.</div>';
             });
         }
 
-        async function browseDriveFiles(prefix, button) {
-            setBusy(button, true, 'Loading...');
+        /** Opens Google's file picker (a dialog) and waits for the files picked there. */
+        async function pickDriveFiles(prefix) {
+            stopWaitingForPicker();
+            const button = document.getElementById(prefix + '-pick-btn');
+            setBusy(button, true, 'Opening the file picker...');
             try {
-                const result = await runServer('getDriveOCRFiles', 100);
-                if (!result.success) {
-                    showMessage(result.error, 'error');
+                const opened = await runServer('showFilePicker', prefix === 'bulk' ? 'bulk' : 'single');
+                pickWait = { prefix: prefix, requestId: opened.requestId, started: Date.now(), failures: 0, timer: null };
+                button.textContent = 'Waiting for the file picker...';
+                document.getElementById(prefix + '-stop-btn').classList.remove('hidden');
+                pickWait.timer = setTimeout(pollPicker, PICK_POLL_MS);
+            } catch (error) {
+                setBusy(button, false);
+                onError(error);
+            }
+        }
+
+        /** The picker dialog cannot reach the sidebar, so the sidebar asks the server for its result. */
+        async function pollPicker() {
+            const wait = pickWait;
+            if (!wait) return;
+            let result = null;
+            try {
+                result = await runServer('getPickedFiles', wait.requestId);
+                wait.failures = 0;
+            } catch (error) {
+                if (pickWait !== wait) return;
+                wait.failures++;
+                if (wait.failures >= 3) {
+                    stopWaitingForPicker();
+                    onError(error);
                     return;
                 }
-                driveFiles = result.files;
-                document.getElementById(prefix + '-drive-browser').classList.remove('hidden');
-                renderDriveFiles(prefix);
-            } catch (error) {
-                onError(error);
-            } finally {
-                setBusy(button, false);
+            }
+            if (pickWait !== wait) return; // stopped, or another picker was opened meanwhile
+            if (result && result.status === 'picked') {
+                stopWaitingForPicker();
+                usePickedFiles(wait.prefix, result);
+            } else if (result && result.status === 'cancelled') {
+                stopWaitingForPicker();
+            } else if (Date.now() - wait.started > PICK_WAIT_MS) {
+                stopWaitingForPicker();
+                showMessage('Stopped waiting for the file picker. Click the Pick button to open it again.', 'warning');
+            } else {
+                wait.timer = setTimeout(pollPicker, Date.now() - wait.started > PICK_SLOW_AFTER_MS ? PICK_POLL_SLOW_MS : PICK_POLL_MS);
             }
         }
 
-        function renderDriveFiles(prefix) {
-            const term = document.getElementById(prefix + '-drive-search').value.trim().toLowerCase();
-            const chosen = document.getElementById(prefix + '-drive-ref').value;
-            const shown = driveFiles.filter(function(file) { return !term || file.name.toLowerCase().indexOf(term) >= 0; });
-            document.getElementById(prefix + '-drive-list').innerHTML = shown.length ? shown.map(function(file) {
-                return '<div class="file-item pickable' + (chosen.indexOf(file.id) >= 0 ? ' selected' : '') + '" data-file-id="' + escapeHtml(file.id) + '">' +
+        function stopWaitingForPicker() {
+            const wait = pickWait;
+            if (!wait) return;
+            pickWait = null;
+            clearTimeout(wait.timer);
+            setBusy(document.getElementById(wait.prefix + '-pick-btn'), false);
+            document.getElementById(wait.prefix + '-stop-btn').classList.add('hidden');
+        }
+
+        /** Shows the picked files (names, types and sizes as read from Drive) and what could not be used. */
+        function usePickedFiles(prefix, result) {
+            const files = result.files || [];
+            const problems = result.problems || [];
+            if (files.length) picked[prefix] = files;
+            renderPicked(prefix, problems);
+            if (!files.length) {
+                showMessage(problems.join(' ') || 'No file was picked.', 'error');
+            } else if (problems.length) {
+                showMessage(files.length + ' file(s) picked; ' + problems.length + ' problem(s), see the list.', 'warning');
+            } else {
+                showMessage(files.length === 1 ? 'Picked ' + files[0].name + '.' : files.length + ' files picked.', 'success');
+            }
+        }
+
+        function renderPicked(prefix, problems) {
+            const list = document.getElementById(prefix + '-picked-list');
+            const rows = picked[prefix].map(function(file) {
+                return '<div class="file-item selected">' +
                     '<div class="file-icon">' + escapeHtml(TYPES[file.mimeType] || '?') + '</div>' +
                     '<div class="file-info"><div class="file-name">' + escapeHtml(file.name) + '</div>' +
-                    '<div class="file-details">' + escapeHtml(formatFileSize(file.size) + ' - ' + file.lastModified.slice(0, 10)) + '</div></div></div>';
-            }).join('') : '<div class="loading">No matching images or PDFs found in your Drive.</div>';
-            document.getElementById(prefix + '-drive-note').textContent = driveFiles.length + ' file(s) listed' + (driveFiles.length >= 100 ? ' (the most recent 100): type a name to narrow the list' : '') + '.';
+                    '<div class="file-details">' + escapeHtml(formatFileSize(file.size)) + '</div></div></div>';
+            }).concat((problems || []).map(function(problem) {
+                return '<div class="file-item invalid"><div class="file-icon">!</div>' +
+                    '<div class="file-info"><div class="file-details">' + escapeHtml(problem) + '</div></div></div>';
+            }));
+            list.innerHTML = rows.join('');
+            list.classList.toggle('hidden', !rows.length);
         }
 
-        function pickDriveFile(prefix, many, id) {
-            const input = document.getElementById(prefix + '-drive-ref');
-            if (many) {
-                const lines = input.value.split(/[\r\n,]+/).map(function(line) { return line.trim(); }).filter(Boolean);
-                const at = lines.findIndex(function(line) { return line.indexOf(id) >= 0; });
-                if (at >= 0) lines.splice(at, 1);
-                else lines.push(id);
-                input.value = lines.join('\n');
-            } else {
-                input.value = id;
-            }
-            renderDriveFiles(prefix);
+        /** The name of a picked file, for messages about it. */
+        function pickedName(id) {
+            const file = picked.single.concat(picked.bulk, picked.structured).filter(function(f) { return f.id === id; })[0];
+            return file ? file.name : id;
         }
 
         async function processBulkDrive(button) {
-            const reference = driveReference('bulk');
-            if (!reference) return;
+            const files = picked.bulk;
+            if (!files.length) {
+                showMessage('Pick one or more images or PDFs from Google Drive first.', 'error');
+                return;
+            }
+            if (files.length > settings.maxFilesPerBatch) {
+                showMessage('Pick at most ' + settings.maxFilesPerBatch + ' files per batch (change the limit in Settings).', 'error');
+                return;
+            }
             const options = {
                 maxFiles: settings.maxFilesPerBatch,
                 cleanText: document.getElementById('bulk-clean-text').checked,
@@ -730,23 +712,18 @@
                 dataType: document.getElementById('bulk-data-type').value,
                 writeToSheet: document.getElementById('bulk-write-to-sheet').checked
             };
-            const count = reference.split(/[\r\n,]+/).filter(function(line) { return line.trim(); }).length;
-            if (count > settings.maxFilesPerBatch) {
-                showMessage('Enter at most ' + settings.maxFilesPerBatch + ' files per batch (change the limit in Settings).', 'error');
-                return;
-            }
             setBusy(button, true, 'Processing...');
             document.getElementById('bulk-result').classList.add('hidden');
             document.getElementById('bulk-progress-bar').classList.add('indeterminate');
-            showBulkProgress(0, 0, 'Google Drive is reading ' + count + ' file(s). Keep this sidebar open: this can take a few minutes.');
+            showBulkProgress(0, 0, 'Google Drive is reading ' + files.length + ' file(s). Keep this sidebar open: this can take a few minutes.');
             document.getElementById('bulk-progress-fill').style.width = '';
             try {
-                const result = await runServer('bulkExtractText', reference, options);
+                const result = await runServer('bulkExtractText', files.map(function(file) { return file.id; }), options);
                 if (!result.success) {
                     showMessage(result.error, 'error');
                     return;
                 }
-                document.getElementById('bulk-summary-stats').innerHTML = driveBatchSummary(result, options, '');
+                document.getElementById('bulk-summary-stats').innerHTML = driveBatchSummary(result, options);
                 document.getElementById('bulk-result').classList.remove('hidden');
                 showMessage(result.totalProcessed + ' of ' + (result.totalProcessed + result.totalFailed) + ' files processed.', result.totalFailed || result.stoppedEarly ? 'warning' : 'success');
             } catch (error) {
@@ -758,8 +735,8 @@
             }
         }
 
-        function driveBatchSummary(result, options, heading) {
-            let html = heading + '<strong>Processing Summary:</strong><br>' +
+        function driveBatchSummary(result, options) {
+            let html = '<strong>Processing Summary:</strong><br>' +
                 '• Successfully Processed: ' + result.totalProcessed + '<br>' +
                 '• Failed: ' + result.totalFailed + '<br>';
             if (result.stoppedEarly) html += '• <strong>Stopped early to stay inside the script time limit: ' + result.remainingFiles + ' file(s) were not processed. Run it again for the rest.</strong><br>';
@@ -771,70 +748,10 @@
             });
             if (result.failedFiles.length) {
                 html += '<br><br><strong>Errors:</strong><br>' + result.failedFiles.map(function(failure) {
-                    return '<span class="failed">• ' + escapeHtml(failure.fileId) + ': ' + escapeHtml(failure.error) + '</span>';
+                    return '<span class="failed">• ' + escapeHtml(pickedName(failure.fileId)) + ': ' + escapeHtml(failure.error) + '</span>';
                 }).join('<br>');
             }
             return html;
-        }
-
-        async function loadDriveFolders(button) {
-            const term = document.getElementById('folder-search').value.trim();
-            setBusy(button, true, 'Searching...');
-            try {
-                const result = await runServer('getDriveFolders', term, 100);
-                const list = document.getElementById('drive-folders-list');
-                if (!result.success) {
-                    showMessage(result.error, 'error');
-                    return;
-                }
-                list.innerHTML = result.folders.length ? result.folders.map(function(folder) {
-                    return '<div class="file-item pickable" data-folder-id="' + escapeHtml(folder.id) + '"><div class="file-icon">DIR</div>' +
-                        '<div class="file-info"><div class="file-name">' + escapeHtml(folder.name) + '</div></div></div>';
-                }).join('') : '<div class="loading">No matching folders found.</div>';
-                list.classList.remove('hidden');
-                document.getElementById('drive-folders-note').textContent = result.truncated
-                    ? 'Showing the first ' + result.limit + ' matches. Narrow the search to see others.'
-                    : result.folders.length + ' folder(s) found.';
-            } catch (error) {
-                onError(error);
-            } finally {
-                setBusy(button, false);
-            }
-        }
-
-        async function processFolder(button) {
-            const reference = document.getElementById('folder-ref').value.trim();
-            if (!reference) {
-                showMessage('Enter a folder ID or link, or pick a folder from the list.', 'error');
-                return;
-            }
-            const options = {
-                maxFiles: Number(document.getElementById('folder-max-files').value) || 25,
-                cleanText: document.getElementById('folder-clean-text').checked,
-                language: document.getElementById('folder-language').value,
-                keepDocument: document.getElementById('folder-keep-doc').checked,
-                dataType: document.getElementById('folder-data-type').value,
-                writeToSheet: document.getElementById('folder-write-to-sheet').checked
-            };
-            setBusy(button, true, 'Processing...');
-            document.getElementById('folder-result').classList.add('hidden');
-            document.getElementById('folder-progress').classList.remove('hidden');
-            try {
-                const result = await runServer('processDriveFolder', reference, options);
-                if (!result.success) {
-                    showMessage(result.error, 'error');
-                    return;
-                }
-                const heading = '<strong>Folder: ' + escapeHtml(result.folderName) + '</strong><br>• Supported files found: ' + result.totalFilesInFolder + (result.moreFilesInFolder ? ' or more (only the first 500 are counted)' : '') + '<br>';
-                document.getElementById('folder-summary-stats').innerHTML = driveBatchSummary(result, options, heading);
-                document.getElementById('folder-result').classList.remove('hidden');
-                showMessage(result.totalProcessed + ' of ' + (result.totalProcessed + result.totalFailed) + ' files processed.', result.totalFailed || result.stoppedEarly ? 'warning' : 'success');
-            } catch (error) {
-                onError(error);
-            } finally {
-                setBusy(button, false);
-                document.getElementById('folder-progress').classList.add('hidden');
-            }
         }
 
         // ---------- Structured ----------
@@ -946,11 +863,9 @@
             document.getElementById('single-keep-doc').checked = values.keepDocument;
             document.getElementById('bulk-keep-doc').checked = values.keepDocument;
             document.getElementById('bulk-data-type').value = values.defaultDataType;
-            document.getElementById('folder-data-type').value = values.defaultDataType;
-            document.getElementById('folder-clean-text').checked = values.cleanTextByDefault;
-            document.getElementById('folder-write-to-sheet').checked = values.autoWriteToSheet;
-            document.getElementById('folder-keep-doc').checked = values.keepDocument;
             document.getElementById('bulk-limit-text').textContent = 'Select several files at once (up to ' + values.maxFilesPerBatch + ' per batch, each up to 10 MB).';
+            const pickLimit = document.getElementById('bulk-pick-limit');
+            if (pickLimit) pickLimit.textContent = values.maxFilesPerBatch;
         }
 
         async function loadSettings() {
@@ -1013,12 +928,6 @@
             buildDriveSources();
             document.querySelectorAll('.source-select').forEach(function(select) {
                 select.addEventListener('change', function() { onSourceChange(select.getAttribute('data-prefix')); });
-            });
-            document.getElementById('drive-folders-list').addEventListener('click', function(event) {
-                const item = event.target.closest('.file-item[data-folder-id]');
-                if (!item) return;
-                document.getElementById('folder-ref').value = item.getAttribute('data-folder-id');
-                document.querySelectorAll('#drive-folders-list .file-item').forEach(function(other) { other.classList.toggle('selected', other === item); });
             });
             document.getElementById('bulk-files').addEventListener('change', listBulkFiles);
             const initialTab = document.body.getAttribute('data-initial-tab') || 'single';

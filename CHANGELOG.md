@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0 - 2026-12-09
+
+### Changed
+
+- **OCRExtract no longer asks for full access to your Google Drive.** It used the `drive` permission (which Google classes as restricted) and now uses `drive.file`: it can open only the files you pick in Google's file picker and the files it creates itself (the temporary Google Docs that Drive's OCR makes). It cannot see, list or search the rest of your Drive. The other permissions are unchanged and no new permission was added.
+- Files in Google Drive are now chosen in **Google's file picker**: **Pick file from Drive** on the Single File and Structured tabs, and **Pick files from Drive** on the Bulk Process tab, where you can select several files at once (up to the Max Files per Batch setting: 10 unless you change it, 20 at most). OCRExtract checks every picked file again and reads its name, type and size from Drive; files of another type, over 10 MB or empty are listed with the reason.
+- A Drive file OCRExtract cannot open now gets a plain message ("OCRExtract can only read files you pick or upload. Use Pick files to give it access.") instead of Google's error.
+
+### Added
+
+- The file picker dialog. It needs two script properties that the add-on's publisher sets once: `PICKER_API_KEY` (an API key for the Google Picker API) and `PICKER_APP_ID` (the Google Cloud project number). Until they are set, the picker says that it is not set up yet; uploads from your computer work either way. See "Setting up the file picker" in the README.
+
+### Removed
+
+- Pasting a Drive link or file ID. With `drive.file`, Google only lets OCRExtract open files you pick, so a pasted link would always fail. Use **Pick file from Drive**.
+- The "Browse my Drive images and PDFs" list and the folder search, which listed files across your whole Drive.
+- **Process Drive Folder** (the menu item and the Drive Folder tab). Picking a folder does not give OCRExtract access to the files inside it. To read the files in a folder, click **Pick files from Drive**, open the folder in the picker and select its files.
+
+### Fixed
+
+- A file whose name contains a word like "rate", "size" or "quota" (for example "corporate-card.png" or "Q3 quota.png") got the message "Google Drive is busy" or "too large" instead of its real problem, such as being empty or of the wrong type.
+
+Everything else is unchanged: uploads from your computer (one file or several), structured extraction (invoices, receipts, business cards, tables), the language hint, clean-up, keeping the Google Doc, formula-safe results, the history and the settings.
+
 ## 1.1.0 - 2026-12-08
 
 ### Fixed

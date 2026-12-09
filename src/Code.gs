@@ -12,11 +12,13 @@
  */
 
 /*
- * Version 1.1.0 note. Files can come from your computer (uploaded from the sidebar) or from
- * Google Drive (by ID or link, from a Drive folder, or picked from a list). Reading files that are
- * already in Drive needs the full Drive scope, which Google classes as restricted; see the README.
- * "Schedule automated OCR processing for new files" in the list above is not implemented: nothing
- * runs unless you start it from the sidebar.
+ * Version 1.2.0 note. Files can come from your computer (uploaded from the sidebar) or from
+ * Google Drive, chosen with Google's file picker. OCRExtract asks only for the drive.file scope:
+ * it can open the files the user picks and the files it creates itself (the converted Google
+ * Docs), nothing else, so it cannot list or search Drive or read the files inside a folder. The
+ * picker needs two script properties, set once by the publisher: PICKER_API_KEY and PICKER_APP_ID
+ * (see getPickerConfig). "Schedule automated OCR processing for new files" in the list above is
+ * not implemented: nothing runs unless you start it from the sidebar.
  */
 
 /** Image and PDF types Google Drive can convert to text. */
@@ -30,12 +32,19 @@ const OCR_LIMITS = {
   maxFileBytes: 10 * 1024 * 1024,
   maxCellChars: 49000,
   maxFilesPerBatch: 20,
-  maxFolderFiles: 50,
-  maxFolderScan: 500,
   batchTimeMs: 4.5 * 60 * 1000, // stay inside the 6-minute execution limit
   historyEntries: 30,
   historyBytes: 8000,
+  pickSeconds: 600, // how long picked files wait in the user's cache for the sidebar
 };
+/** A Drive file ID as Google's file picker returns it. */
+const OCR_FILE_ID = /^[A-Za-z0-9_-]{10,}$/;
+/** With drive.file, Drive refuses every file that was not picked or created by the add-on. */
+const OCR_NO_ACCESS = 'OCRExtract can only read files you pick or upload. Use Pick files to give it access.';
+const OCR_PICK_NO_ACCESS = 'OCRExtract could not open a file you picked. Pick it again; if this happens for every file, the add-on\'s publisher needs to check the PICKER_APP_ID script property (see PUBLISHING.md).';
+const OCR_PICKER_NOT_SET_UP = 'The file picker is not set up yet. The add-on\'s publisher needs to add PICKER_API_KEY and PICKER_APP_ID to the script properties (see PUBLISHING.md).';
+/** The picker dialog. As in Google's Apps Script sample, the picker fills it minus 2 pixels for the border. */
+const OCR_PICKER_DIALOG = { width: 600, height: 425 };
 const OCR_RESULT_HEADERS = ['File Name', 'Extracted Text', 'Characters', 'Extracted At', 'Google Doc'];
 /** Fields detected for each document type, and the sheet they are saved to. */
 const OCR_DOCUMENT_TYPES = {
@@ -68,7 +77,6 @@ function onOpen(e) {
     .addSeparator()
     .addItem('🔍 Extract from Single File', 'showSingleFileDialog')
     .addItem('📋 Bulk OCR Processing', 'showBulkProcessingDialog')
-    .addItem('🗂️ Process Drive Folder', 'showFolderProcessingDialog')
     .addItem('🧾 Structured Data', 'showStructuredDialog')
     .addSeparator()
     .addItem('⚙️ Settings', 'showSettings')
@@ -86,10 +94,6 @@ function showSingleFileDialog() {
 
 function showBulkProcessingDialog() {
   openSidebarOnTab_('bulk');
-}
-
-function showFolderProcessingDialog() {
-  openSidebarOnTab_('folder');
 }
 
 function showStructuredDialog() {
@@ -136,8 +140,8 @@ function extractTextFromUpload(upload, options) {
 }
 
 /**
- * Extracts the text of an image or PDF that is already in Google Drive.
- * @param {string} fileId a Drive file ID or a link to the file
+ * Extracts the text of an image or PDF in Google Drive that the user picked with the file picker.
+ * @param {string} fileId the Drive file ID
  * @param {{cleanText?: boolean, language?: string, dataType?: string, keepDocument?: boolean,
  *     writeToSheet?: boolean}} options
  */
@@ -150,8 +154,8 @@ function extractTextFromFile(fileId, options) {
   }
 }
 
-function extractDriveFile_(fileReference, options) {
-  const file = readDriveFile_(fileReference);
+function extractDriveFile_(fileId, options) {
+  const file = readDriveFile_(fileId);
   const result = extractFromBlob_(file.blob, file.name, file.mimeType, options);
   result.fileId = file.id;
   return result;
@@ -215,43 +219,48 @@ function readUpload_(upload) {
 }
 
 // ---------------------------------------------------------------------------
-// Files that are already in Google Drive
+// Files in Google Drive, picked with Google's file picker (drive.file)
 // ---------------------------------------------------------------------------
-
-/** The ID in a Drive link, or a pasted ID; empty text when it does not look like one. */
-function driveIdFrom_(reference) {
-  const text = String(reference === null || reference === undefined ? '' : reference).trim();
-  const match = /\/(?:d|folders)\/([A-Za-z0-9_-]{10,})/.exec(text) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(text);
-  const id = match ? match[1] : text;
-  return /^[A-Za-z0-9_-]{10,}$/.test(id) ? id : '';
-}
-
-/** IDs or links, as an array or as text with one per line (or separated by commas), without repeats. */
-function driveIdsFrom_(references) {
-  const parts = Array.isArray(references) ? references : String(references || '').split(/[\r\n,]+/);
-  const ids = [];
-  parts.forEach(part => {
-    if (!String(part).trim()) return;
-    const id = driveIdFrom_(part);
-    if (!id) throw new Error('"' + String(part).trim().slice(0, 60) + '" is not a Google Drive file ID or link.');
-    if (ids.indexOf(id) < 0) ids.push(id);
-  });
-  return ids;
-}
 
 function normalizedMime_(mimeType) {
   return String(mimeType || '').toLowerCase().replace('image/jpg', 'image/jpeg');
 }
 
-/** Opens a Drive file for OCR, checking its type and size from the metadata before downloading it. */
-function readDriveFile_(reference) {
-  const id = driveIdFrom_(reference);
-  if (!id) throw new Error('Enter the ID or the link of an image or PDF in Google Drive.');
+/** A Drive file ID as the picker returns it; links, names and other text are refused. */
+function requireFileId_(value) {
+  const id = typeof value === 'string' ? value.trim() : '';
+  if (!id) throw new Error('Pick an image or PDF from Google Drive first.');
+  if (!OCR_FILE_ID.test(id)) throw new Error('"' + id.slice(0, 60) + '" is not a Google Drive file ID. Use Pick files to choose the file.');
+  return id;
+}
+
+/** The IDs of the picked files, without repeats. */
+function fileIdsFrom_(values) {
+  if (!Array.isArray(values) || !values.length) throw new Error('Pick at least one image or PDF from Google Drive.');
+  const ids = [];
+  values.forEach(value => {
+    const id = requireFileId_(value);
+    if (ids.indexOf(id) < 0) ids.push(id);
+  });
+  return ids;
+}
+
+/** Drive's answer for a file that does not exist or that the add-on may not open. */
+function isNoAccessError_(error) {
+  return /no item with the given id|not have permission|permission denied|access denied|file not found/i.test(String(error && error.message ? error.message : error));
+}
+
+/**
+ * Opens a Drive file and checks its type and size from the metadata, without downloading it.
+ * With drive.file this only works for files the user picked and files the add-on created.
+ */
+function openDriveFile_(id) {
   let file;
   try {
     file = DriveApp.getFileById(id);
   } catch (error) {
-    throw new Error('No file with this ID was found, or you do not have access to it.');
+    if (isNoAccessError_(error)) throw new Error(OCR_NO_ACCESS);
+    throw error; // explained once, by friendlyError_, where it is reported
   }
   const name = file.getName();
   const mimeType = normalizedMime_(file.getMimeType());
@@ -261,13 +270,19 @@ function readDriveFile_(reference) {
   const size = file.getSize();
   if (size > OCR_LIMITS.maxFileBytes) throw new Error('"' + name + '" is larger than 10 MB. Use a smaller scan or split the PDF.');
   if (!size) throw new Error('"' + name + '" is empty.');
-  return { id: id, name: name, mimeType: mimeType, blob: file.getBlob() };
+  return { id: id, name: name, mimeType: mimeType, size: size, url: file.getUrl(), file: file };
+}
+
+/** Opens a picked Drive file for OCR: checks its ID, type and size, then downloads it. */
+function readDriveFile_(fileId) {
+  const file = openDriveFile_(requireFileId_(fileId));
+  return { id: file.id, name: file.name, mimeType: file.mimeType, blob: file.file.getBlob() };
 }
 
 /**
- * Process several Drive files (IDs or links) in one run. Stops cleanly before the six-minute limit
- * and says how many files were left.
- * @param {Array<string>|string} fileIds
+ * Process several picked Drive files in one run, at most the per-run limit (Max Files per Batch).
+ * Stops cleanly before the six-minute limit and says how many files were left.
+ * @param {Array<string>} fileIds the Drive file IDs
  * @param {{maxFiles?: number, cleanText?: boolean, language?: string, dataType?: string,
  *     keepDocument?: boolean, writeToSheet?: boolean}} options
  */
@@ -275,64 +290,14 @@ function bulkExtractText(fileIds, options) {
   try {
     options = options || {};
     const settings = getOCRExtractSettings();
-    const ids = driveIdsFrom_(fileIds);
-    if (!ids.length) throw new Error('Enter at least one file ID or link.');
-    const maxFiles = boundedInteger_(options.maxFiles, 1, OCR_LIMITS.maxFolderFiles, settings.maxFilesPerBatch);
+    const ids = fileIdsFrom_(fileIds);
+    const maxFiles = boundedInteger_(options.maxFiles, 1, settings.maxFilesPerBatch, settings.maxFilesPerBatch);
     const result = runBatch_(ids.slice(0, maxFiles), options);
     result.notProcessed += Math.max(0, ids.length - maxFiles);
     logOCROperation_('BULK', result.totalProcessed + ' of ' + (result.totalProcessed + result.totalFailed) + ' Drive files' + (result.stoppedEarly ? ', stopped early' : ''));
     return result;
   } catch (error) {
     console.error('Error in bulk text extraction:', error);
-    return { success: false, error: friendlyError_(error) };
-  }
-}
-
-/**
- * Process the supported files (JPEG, PNG, GIF, PDF) directly inside a Drive folder; subfolders are
- * not searched.
- * @param {string} folderId a Drive folder ID or a link to the folder
- * @param {{maxFiles?: number, cleanText?: boolean, language?: string, dataType?: string,
- *     keepDocument?: boolean, writeToSheet?: boolean}} options
- */
-function processDriveFolder(folderId, options) {
-  try {
-    options = options || {};
-    const id = driveIdFrom_(folderId);
-    if (!id) throw new Error('Enter the ID or the link of a Google Drive folder.');
-    let folder;
-    try {
-      folder = DriveApp.getFolderById(id);
-    } catch (error) {
-      throw new Error('No folder with this ID was found, or you do not have access to it.');
-    }
-    const found = [];
-    let more = false;
-    const files = folder.getFiles();
-    while (files.hasNext()) {
-      const file = files.next();
-      // The type is read from the metadata; getBlob() would download the whole file.
-      if (!OCR_SUPPORTED_TYPES[normalizedMime_(file.getMimeType())] || file.isTrashed()) continue;
-      if (found.length >= OCR_LIMITS.maxFolderScan) {
-        more = true;
-        break;
-      }
-      found.push({ id: file.getId(), name: file.getName() });
-    }
-    if (!found.length) {
-      return { success: false, error: 'No supported files found in the folder. Supported types: images (JPG, PNG, GIF) and PDFs. Files in subfolders are not included.' };
-    }
-    found.sort((a, b) => a.name.localeCompare(b.name));
-    const maxFiles = boundedInteger_(options.maxFiles, 1, OCR_LIMITS.maxFolderFiles, 25);
-    const result = runBatch_(found.slice(0, maxFiles).map(file => file.id), options);
-    result.folderName = folder.getName();
-    result.totalFilesInFolder = found.length;
-    result.moreFilesInFolder = more;
-    result.notProcessed += Math.max(0, found.length - maxFiles);
-    logOCROperation_('FOLDER', folder.getName() + ': ' + result.totalProcessed + ' of ' + found.length + ' files' + (result.stoppedEarly ? ', stopped early' : ''));
-    return result;
-  } catch (error) {
-    console.error('Error processing Drive folder:', error);
     return { success: false, error: friendlyError_(error) };
   }
 }
@@ -383,61 +348,125 @@ function boundedInteger_(value, min, max, fallback) {
 }
 
 /**
- * Images and PDFs in the user's Drive that can be picked for OCR (not in the trash), at most
- * maxFiles, newest first.
+ * Opens Google's file picker in a dialog: 'single' picks one file, 'bulk' several at once, up to
+ * the per-run limit (Max Files per Batch). The dialog and the sidebar cannot talk to each other,
+ * so the dialog hands the picked files to the server, which keeps them in the user's cache for a
+ * few minutes, and the sidebar collects them with getPickedFiles(requestId).
+ * @param {string} mode 'single' or 'bulk'
+ * @return {{requestId: string, maxFiles: number}}
  */
-function getDriveOCRFiles(maxFiles) {
-  try {
-    const limit = boundedInteger_(maxFiles, 1, 200, 100);
-    const perType = Math.ceil(limit / Object.keys(OCR_SUPPORTED_TYPES).length);
-    const files = [];
-    Object.keys(OCR_SUPPORTED_TYPES).forEach(mimeType => {
-      const iterator = DriveApp.searchFiles("mimeType = '" + mimeType + "' and trashed = false");
-      let count = 0;
-      while (iterator.hasNext() && count < perType) {
-        const file = iterator.next();
-        if (normalizedMime_(file.getMimeType()) !== mimeType || file.isTrashed()) continue;
-        files.push({
-          id: file.getId(),
-          name: file.getName(),
-          mimeType: mimeType,
-          size: file.getSize(),
-          lastModified: file.getLastUpdated().toISOString(),
-        });
-        count++;
-      }
-    });
-    files.sort((a, b) => (a.lastModified < b.lastModified ? 1 : a.lastModified > b.lastModified ? -1 : a.name.localeCompare(b.name)));
-    return { success: true, files: files.slice(0, limit), totalFound: files.length, limit: limit };
-  } catch (error) {
-    console.error('Error getting Drive OCR files:', error);
-    return { success: false, error: friendlyError_(error) };
-  }
+function showFilePicker(mode) {
+  const bulk = mode === 'bulk';
+  const maxFiles = bulk ? getOCRExtractSettings().maxFilesPerBatch : 1;
+  const requestId = Utilities.getUuid();
+  const template = HtmlService.createTemplateFromFile('Picker');
+  template.mode = bulk ? 'bulk' : 'single';
+  template.requestId = requestId;
+  template.maxFiles = maxFiles;
+  template.dialogWidth = OCR_PICKER_DIALOG.width;
+  template.dialogHeight = OCR_PICKER_DIALOG.height;
+  const html = template.evaluate()
+    .setWidth(OCR_PICKER_DIALOG.width)
+    .setHeight(OCR_PICKER_DIALOG.height)
+    .setSandboxMode(HtmlService.SandboxMode.IFRAME);
+  SpreadsheetApp.getUi().showModalDialog(html, bulk ? 'Pick images and PDFs (up to ' + maxFiles + ')' : 'Pick an image or PDF');
+  return { requestId: requestId, maxFiles: maxFiles };
 }
 
 /**
- * Drive folders, optionally filtered by name. Bounded on purpose: walking every folder of a Drive
- * account exhausts the execution time limit long before the list is useful.
+ * What the picker dialog needs: the user's OAuth token (so the picker opens without asking again),
+ * the publisher's API key (restricted to the Google Picker API) and the Cloud project number, the
+ * app ID that receives access to the picked files. The token is only returned to the dialog; it is
+ * never logged or stored.
+ * @return {{token: string, apiKey: string, appId: string}}
  */
-function getDriveFolders(nameQuery, maxFolders) {
-  try {
-    const limit = boundedInteger_(maxFolders, 1, 200, 100);
-    const term = String(nameQuery || '').trim();
-    const iterator = term
-      ? DriveApp.searchFolders("title contains '" + term.replace(/['\\]/g, '\\$&') + "' and trashed = false")
-      : DriveApp.getFolders();
-    const folders = [];
-    while (iterator.hasNext() && folders.length < limit) {
-      const folder = iterator.next();
-      folders.push({ id: folder.getId(), name: folder.getName() });
-    }
-    const truncated = iterator.hasNext();
-    folders.sort((a, b) => a.name.localeCompare(b.name));
-    return { success: true, folders: folders, truncated: truncated, limit: limit, searchTerm: term };
-  } catch (error) {
-    console.error('Error getting Drive folders:', error);
-    return { success: false, error: friendlyError_(error) };
+function getPickerConfig() {
+  const properties = PropertiesService.getScriptProperties();
+  const apiKey = String(properties.getProperty('PICKER_API_KEY') || '').trim();
+  const appId = String(properties.getProperty('PICKER_APP_ID') || '').trim();
+  if (!apiKey || !appId) throw new Error(OCR_PICKER_NOT_SET_UP);
+  return { token: ScriptApp.getOAuthToken(), apiKey: apiKey, appId: appId };
+}
+
+/**
+ * Receives the files picked in the dialog ({id, name, mimeType, url} each), checks them and keeps
+ * them for the sidebar. Only well-formed IDs are accepted, at most the per-run limit, and the name,
+ * type and size are read again from Drive instead of trusting what the browser sent.
+ * @param {string} requestId from showFilePicker
+ * @param {string} mode 'single' or 'bulk'
+ * @param {Array<{id: string, name: string, mimeType: string, url: string}>} files
+ * @return {{success: boolean, accepted: number, problems: number}}
+ */
+function savePickedFiles(requestId, mode, files) {
+  const key = pickKey_(requestId);
+  const limit = mode === 'bulk' ? getOCRExtractSettings().maxFilesPerBatch : 1;
+  const checked = checkPickedFiles_(files, limit);
+  CacheService.getUserCache().put(key, JSON.stringify({ status: 'picked', files: checked.files, problems: checked.problems }), OCR_LIMITS.pickSeconds);
+  return { success: true, accepted: checked.files.length, problems: checked.problems.length };
+}
+
+/** Validates picked files; returns the usable ones (read from Drive) and a message for each problem. */
+function checkPickedFiles_(items, limit) {
+  if (!Array.isArray(items) || !items.length) throw new Error('No file was picked. Pick an image or PDF and try again.');
+  const ids = [];
+  items.forEach(item => {
+    const id = item && typeof item === 'object' ? item.id : null;
+    if (typeof id !== 'string' || !OCR_FILE_ID.test(id)) throw new Error('The file picker sent an invalid file ID. Pick the files again.');
+    if (ids.indexOf(id) < 0) ids.push(id);
+  });
+  const problems = [];
+  if (ids.length > limit) {
+    problems.push(limit === 1
+      ? 'Only the first picked file is used.'
+      : 'You picked ' + ids.length + ' files; OCRExtract reads at most ' + limit + ' per run, so only the first ' + limit + ' were kept. Change the limit in Settings (up to ' + OCR_LIMITS.maxFilesPerBatch + ').');
   }
+  const files = [];
+  ids.slice(0, limit).forEach(id => {
+    try {
+      const file = openDriveFile_(id);
+      files.push({ id: id, name: file.name, mimeType: file.mimeType, size: file.size, url: file.url });
+    } catch (error) {
+      const message = friendlyError_(error);
+      problems.push(message === OCR_NO_ACCESS ? OCR_PICK_NO_ACCESS : message);
+    }
+  });
+  return { files: files, problems: problems };
+}
+
+/**
+ * The outcome of a picker dialog, handed to the sidebar once: {status: 'waiting'} until the user
+ * picks or cancels, then {status: 'picked', files, problems} or {status: 'cancelled'}.
+ * @param {string} requestId from showFilePicker
+ */
+function getPickedFiles(requestId) {
+  const key = pickKey_(requestId);
+  const cache = CacheService.getUserCache();
+  const stored = cache.get(key);
+  if (!stored) return { status: 'waiting' };
+  cache.remove(key);
+  let entry = null;
+  try {
+    entry = JSON.parse(stored);
+  } catch (e) {
+    entry = null;
+  }
+  if (!entry || entry.status !== 'picked') return { status: 'cancelled' };
+  return { status: 'picked', files: Array.isArray(entry.files) ? entry.files : [], problems: Array.isArray(entry.problems) ? entry.problems : [] };
+}
+
+/** The picker dialog was closed without picking anything: lets the sidebar stop waiting. */
+function cancelFilePicker(requestId) {
+  const key = pickKey_(requestId);
+  const cache = CacheService.getUserCache();
+  if (!cache.get(key)) cache.put(key, JSON.stringify({ status: 'cancelled' }), OCR_LIMITS.pickSeconds);
+  return { success: true };
+}
+
+function pickKey_(requestId) {
+  if (typeof requestId !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(requestId)) {
+    throw new Error('This file picker is no longer valid. Close it and click Pick files again.');
+  }
+  return 'OCR_pick_' + requestId;
 }
 
 /**
@@ -479,8 +508,12 @@ function ocrBlob_(blob, fileName, language, keepDocument) {
 
 function friendlyError_(error) {
   const message = String(error && error.message ? error.message : error);
-  if (/rate|quota|limit exceeded/i.test(message)) return 'Google Drive is busy (' + message + '). Wait a minute and try again.';
-  if (/too large|exceeds|size/i.test(message) && /drive|upload|file/i.test(message)) return 'Google Drive could not convert this file because it is too large. Use a smaller scan or fewer PDF pages.';
+  if (/^Google Drive (is busy|could not convert this file because)/.test(message)) return message; // explained already
+  // Only Google's own wording counts: file names, which our messages put in quotes (such as
+  // "Q3 quota.png" or "corporate-rate-card.png"), must not match.
+  const wording = message.replace(/"[^"]*"/g, '""');
+  if (/rate limit|quota|limit exceeded|too many times/i.test(wording)) return 'Google Drive is busy (' + message + '). Wait a minute and try again.';
+  if (/too large|exceeds/i.test(wording) && /drive|upload|file|request/i.test(wording)) return 'Google Drive could not convert this file because it is too large. Use a smaller scan or fewer PDF pages.';
   return message;
 }
 
